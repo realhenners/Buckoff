@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" role="img" aria-label="Buckoff. Uninstall Windows apps and clear what they leave behind.">
+  <rect width="1280" height="340" fill="#45A86B"/>
+  <rect y="290" width="1280" height="50"/>
+  <!-- logo.svg, standing on the bar -->
+  <path transform="translate(72 51) scale(.5)" fill-rule="evenodd" d="M240.90 0.44L567.87 0.44L505.04 63.27L505.04 271.61L396.55 323.19L350.57 277.21A114.75 114.75 0 0 0 217.29 128.04L264.08 174.83L264.08 261.48L177.18 261.48L130.14 214.44A114.75 114.75 0 0 0 273.94 350.31L404.69 481.06L240.90 481.06A240.31 240.31 0 0 1 240.90 0.44ZM371.78 97.15a23.2 23.2 0 1 0 46.4 0a23.2 23.2 0 1 0 -46.4 0Z"/>
+  <g font-family="Bahnschrift, 'DIN Alternate', 'Segoe UI', Arial, sans-serif">
+    <text x="400" y="168" font-size="112" font-weight="700">Buckoff</text>
+    <text x="405" y="224" font-size="28">Uninstall Windows apps and clear what they leave behind.</text>
+  </g>
+</svg>
