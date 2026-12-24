@@ -31,6 +31,10 @@ public static partial class Leftovers
 {
     public static List<Leftover> Find(InstalledApp app, IEnumerable<InstalledApp> installed, bool sizes = true)
     {
+        // Windows clears up after Store apps itself, and a name match could be a desktop version
+        // or part of Windows: "Windows Media Player" is both a Store app and a Windows folder.
+        if (app.Package is not null) return [];
+
         var others = installed.Where(o => (o.Hive, o.View, o.Id) != (app.Hive, app.View, app.Id)).ToList();
         var inUse = others.SelectMany(PathsOf).ToList();
         bool Free(string folder) => !IsProtected(folder) && !inUse.Any(p => IsInside(p, folder));

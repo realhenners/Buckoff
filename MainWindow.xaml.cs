@@ -44,6 +44,8 @@ public partial class MainWindow : Window
         view.SortDescriptions.Add(new(nameof(InstalledApp.Name), ListSortDirection.Ascending));
         List.ItemsSource = view;
         List.Columns[0].SortDirection = ListSortDirection.Ascending;
+        ShowBackupsButton();
+        await Reload(store: false); // Store apps take a moment longer
         await Reload();
     }
 
@@ -56,13 +58,13 @@ public partial class MainWindow : Window
         if (LeftoverList.IsVisible && !removing && leftoversOf is { } app) await ShowLeftovers(app, again: true);
     }
 
-    async Task Reload()
+    async Task Reload(bool store = true)
     {
         if (view is null || reloading) return;
         reloading = true;
         try
         {
-            var found = (await Task.Run(() => InstalledApps.Read())).ToDictionary(a => a.Stamp);
+            var found = (await Task.Run(() => InstalledApps.Read(store: store))).ToDictionary(a => a.Stamp);
             foreach (var gone in apps.Where(a => !found.ContainsKey(a.Stamp)).ToList()) apps.Remove(gone);
             var known = apps.Select(a => a.Stamp).ToHashSet();
             var added = found.Values.Where(a => !known.Contains(a.Stamp)).ToList();
@@ -97,7 +99,9 @@ public partial class MainWindow : Window
         if (running is not null || removing || !app.CanUninstall) return;
         leftoversOf = null;
         List.SelectedItem = app;
-        ShowPrompt($"Uninstall {app.Name}?", "This opens the app's own uninstaller.", "Keep it", "Uninstall", () => Uninstall(app));
+        ShowPrompt($"Uninstall {app.Name}?", app.Package is null
+            ? "This opens the app's own uninstaller."
+            : "Windows also deletes what the app has saved on this PC, like notes and sign-ins. That can't be undone.", "Keep it", "Uninstall", () => Uninstall(app));
         PromptDismiss.Focus();
     }
 
@@ -110,7 +114,7 @@ public partial class MainWindow : Window
         using var stop = running = new CancellationTokenSource();
         List.Tag = "busy";
         Motion.Buck(Mascot, keepGoing: true);
-        ShowPrompt($"Uninstalling {app.Name}", "Finish the steps in its uninstaller.", "Stop waiting");
+        ShowPrompt($"Uninstalling {app.Name}", app.Package is null ? "Finish the steps in its uninstaller." : "Windows is removing it.", "Stop waiting");
         try
         {
             gone = await Uninstaller.Run(app, stop.Token);
@@ -147,6 +151,11 @@ public partial class MainWindow : Window
     /// Shows what the app left behind, with nothing ticked.
     async Task ShowLeftovers(InstalledApp app, bool again = false)
     {
+        if (app.Package is not null)
+        {
+            ShowPrompt($"{app.Name} is uninstalled", "Windows removed what it had saved too.", "Close");
+            return;
+        }
         leftoversOf = app;
         if (!again) ShowPrompt($"{app.Name} is uninstalled", "Looking for anything it left behind…", "Skip");
         List<Leftover> found;
@@ -177,7 +186,7 @@ public partial class MainWindow : Window
 
         LeftoverList.ItemsSource = found;
         LeftoverList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = Visibility.Collapsed;
+        AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = BackupsButton.Visibility = Visibility.Collapsed;
         if (!again) Motion.Enter(LeftoverList, from: 60);
         ShowChoice();
     }
@@ -249,7 +258,7 @@ public partial class MainWindow : Window
             if (backup is not null) where.Add("Settings were backed up first.");
             ShowPrompt(failed == 0 ? $"Removed {Things(chosen.Count)}" : $"Removed {removed.Count} of {Things(chosen.Count)}",
                 string.Join(" ", where), left.Count == 0 ? "Close" : "Back to apps",
-                backup is null ? null : "Show backup", backup is null ? null : () => ShowInExplorer(backup));
+                backup is null ? null : "Backups", backup is null ? null : ShowBackups);
         }
         catch (Exception ex) { ShowPrompt("Couldn't finish removing", ex.Message, "Back to apps"); }
         finally
@@ -259,13 +268,56 @@ public partial class MainWindow : Window
         }
     }
 
+    void ShowBackupsButton() =>
+        BackupsButton.Visibility = AppsView.IsVisible && Remover.Backups().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+    void Backups_Click(object sender, RoutedEventArgs e)
+    {
+        if (running is null) ShowBackups();
+    }
+
+    void ShowBackups()
+    {
+        leftoversOf = null;
+        var backups = Remover.Backups();
+        if (!BackupList.IsVisible) Motion.Enter(BackupList, from: 60);
+        BackupList.ItemsSource = backups;
+        BackupList.Visibility = Visibility.Visible;
+        AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = BackupsButton.Visibility = Visibility.Collapsed;
+        ShowPrompt(backups.Count == 1 ? "1 backup" : $"{backups.Count} backups",
+            "Restore puts settings back. Files and folders are in the Recycle Bin.", "Back to apps");
+    }
+
+    void RowRestore_Click(object sender, RoutedEventArgs e)
+    {
+        if (removing) return;
+        var backup = (Backup)((FrameworkElement)sender).DataContext;
+        BackupList.SelectedItem = backup;
+        ShowPrompt($"Restore {backup.App}'s settings?", "Any of them that changed since the backup will be overwritten.", "Cancel", "Restore", () => Restore(backup));
+        PromptDismiss.Focus();
+    }
+
+    async void Restore(Backup backup)
+    {
+        if (removing) return;
+        removing = true;
+        ShowPrompt($"Restoring {backup.App}'s settings", "Windows may ask for permission.", "");
+        PromptDismiss.Visibility = Visibility.Collapsed;
+        var problem = await Task.Run(() => Remover.Restore(backup));
+        removing = false;
+        if (problem is null) Motion.Rise(Mascot);
+        ShowPrompt(problem is null ? $"Restored {backup.App}'s settings" : "Couldn't restore everything",
+            problem ?? (backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules." : "Files and folders are in the Recycle Bin."), "Back to apps");
+    }
+
     void ShowApps()
     {
         leftoversOf = null;
-        if (LeftoverList.IsVisible) Motion.Enter(AppsView, from: -60);
-        LeftoverList.Visibility = Visibility.Collapsed;
+        if (!AppsView.IsVisible) Motion.Enter(AppsView, from: -60);
+        LeftoverList.Visibility = BackupList.Visibility = Visibility.Collapsed;
         LeftoverList.ItemsSource = null;
         AppsView.Visibility = SearchTab.Visibility = Visibility.Visible;
+        ShowBackupsButton();
     }
 
     void ShowFile_Click(object sender, RoutedEventArgs e) => ShowInExplorer(((Leftover)((FrameworkElement)sender).DataContext).Path);
@@ -290,6 +342,11 @@ public partial class MainWindow : Window
     void Dismiss()
     {
         if (removing) return;
+        if (BackupList.IsVisible && go is not null) // cancelled a restore
+        {
+            ShowBackups();
+            return;
+        }
         go = null;
         running?.Cancel();
         Motion.Slide(Prompt, 84, open: false);

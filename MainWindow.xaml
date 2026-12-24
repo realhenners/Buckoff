@@ -361,6 +361,9 @@
                 <TextBlock x:Name="Summary" Text="Reading installed apps…" FontSize="16"
                            AutomationProperties.LiveSetting="Polite" />
             </StackPanel>
+            <Button x:Name="BackupsButton" Grid.Column="1" Content="Backups" Style="{StaticResource PlainButton}" Foreground="Black"
+                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-12,3" Visibility="Collapsed"
+                    ToolTip="Settings Buckoff saved before removing them" Click="Backups_Click" />
             <!-- Rises out of the column bar like the horse does -->
             <Grid x:Name="SearchTab" Grid.Column="2" Width="384" Height="52" VerticalAlignment="Bottom" Margin="0,0,0,-2">
                 <Path Data="M52,0 L384,0 L384,52 L0,52 Z" Fill="Black" />
@@ -499,6 +502,36 @@
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <Button Content="Show file" Style="{StaticResource ShowButton}" Click="ShowFile_Click" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DataGrid x:Name="BackupList" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Backups"
+                  AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                  HeadersVisibility="Column" GridLinesVisibility="None" CanUserReorderColumns="False" CanUserResizeRows="False"
+                  Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Backup of" Width="2*" MinWidth="200" Binding="{Binding App}" HeaderStyle="{StaticResource FirstHeader}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="Margin" Value="12,0,0,0" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Header="Removed" Width="180" Binding="{Binding WhenText}" SortMemberPath="When" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="What's in it" Width="3*" MinWidth="220" Binding="{Binding Contents}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="ToolTip" Value="{Binding Contents}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTemplateColumn Width="150" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Button Content="Restore" Style="{StaticResource RowButton}" Click="RowRestore_Click" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

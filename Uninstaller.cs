@@ -5,12 +5,17 @@ using System.Text.RegularExpressions;
 
 namespace Buckoff;
 
-/// Runs an app's own uninstaller. Buckoff never deletes anything itself.
+/// Runs an app's own uninstaller, or has Windows remove a Store app.
 public static partial class Uninstaller
 {
     /// Returns once the app is gone from Windows' list, or its uninstaller has closed. True means gone.
     public static async Task<bool> Run(InstalledApp app, CancellationToken stop)
     {
+        if (app.Package is { } package)
+        {
+            await Task.Run(() => StoreApps.Remove(package), CancellationToken.None).WaitAsync(stop);
+            return !InstalledApps.IsInstalled(app);
+        }
         var (file, args) = Command(app.UninstallString, app.Id, File.Exists);
         var before = Processes().Select(p => p.Id).ToHashSet();
         using var process = Process.Start(new ProcessStartInfo(file, args)

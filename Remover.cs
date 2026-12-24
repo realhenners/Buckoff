@@ -8,6 +8,20 @@ using Microsoft.Win32;
 
 namespace Buckoff;
 
+/// One removal's saved settings. Items are pairs of kind and name; Tasks maps a task's path to its file.
+public sealed record Backup(string App, DateTime When, string[][] Items, Dictionary<string, string> Tasks)
+{
+    [System.Text.Json.Serialization.JsonIgnore] public string Folder { get; init; } = "";
+
+    public string WhenText => When.ToString("d MMM yyyy, HH:mm");
+    public string Contents => string.Join(", ", Items.GroupBy(i => i[0]).Select(g => g.Count() == 1 ? $"1 {g.Key.ToLowerInvariant()}" : $"{g.Count()} {Plural(g.Key.ToLowerInvariant())}"));
+    /// Windows only reads these from the registry when it starts.
+    public bool NeedsRestart => Items.Any(i => i[0] is "Service" or "Firewall rule");
+    public override string ToString() => $"{App}, {WhenText}";
+
+    static string Plural(string kind) => kind.EndsWith("ry") ? kind[..^1] + "ies" : kind + "s";
+}
+
 /// Removes chosen leftovers so that it can be undone: files go to the Recycle Bin,
 /// and settings are backed up before anything is touched.
 public static class Remover
@@ -30,7 +44,7 @@ public static class Remover
                 if (mine.Count > 0) Import(DeletionFile(mine));
                 // Tasks the user made can go without admin rights, so try that before asking.
                 var admin = settings.Except(mine).Where(s => s.Kind != "Scheduled task" || !DeleteTask(s.Path)).ToList();
-                if (admin.Count > 0) AskForAdmin(admin);
+                if (admin.Count > 0) AskForAdmin("--remove", JsonSerializer.Serialize(admin.Select(i => new[] { i.Kind, i.Id ?? i.Path })), "Windows couldn't remove some of them.");
             }
             catch (Win32Exception e) when (e.NativeErrorCode == 1223) { problem = "Windows needed permission, and it was declined."; }
             catch (Exception e) { problem = e.Message; }
@@ -42,15 +56,62 @@ public static class Remover
     }
 
     /// Runs a second copy of Buckoff as admin, so there is one prompt however many items there are.
-    static void AskForAdmin(List<Leftover> items)
+    static void AskForAdmin(string job, string content, string failure) => WithLockedFile(content, file =>
     {
-        var content = JsonSerializer.Serialize(items.Select(i => new[] { i.Kind, i.Id ?? i.Path }));
-        WithLockedFile(content, file =>
+        using var admin = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"{job} \"{file}\"") { UseShellExecute = true, Verb = "runas" })!;
+        admin.WaitForExit();
+        if (admin.ExitCode != 0) throw new IOException(failure);
+    });
+
+    sealed record AdminRestore(string? Registry, Dictionary<string, string> Tasks);
+
+    public static List<Backup> Backups()
+    {
+        var found = new List<Backup>();
+        if (!Directory.Exists(BackupRoot)) return found;
+        foreach (var folder in Directory.EnumerateDirectories(BackupRoot))
         {
-            using var admin = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"--remove \"{file}\"") { UseShellExecute = true, Verb = "runas" })!;
-            admin.WaitForExit();
-            if (admin.ExitCode != 0) throw new IOException("Windows couldn't remove some of them.");
-        });
+            try
+            {
+                if (JsonSerializer.Deserialize<Backup>(File.ReadAllText(Path.Combine(folder, Index))) is { App: not null, Items: not null, Tasks: not null } backup)
+                    found.Add(backup with { Folder = folder });
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { } // not a finished backup
+        }
+        return [.. found.OrderByDescending(b => b.When)];
+    }
+
+    /// Puts a backup's settings back over whatever is there now. The backup is kept. Returns what went wrong, if anything did.
+    public static string? Restore(Backup backup)
+    {
+        try
+        {
+            string? Text(string name) => Path.Combine(backup.Folder, name) is var path && File.Exists(path) ? File.ReadAllText(path) : null;
+            if (Text(MyRegistry) is { } mine) Import(mine);
+            var tasks = backup.Tasks.ToDictionary(t => t.Key, t => Text(Path.GetFileName(t.Value)) ?? throw new IOException($"{t.Value} is missing from the backup."));
+            var admin = new AdminRestore(Text(AdminRegistry), tasks.Where(t => !CreateTask(t.Key, t.Value)).ToDictionary());
+            if (admin.Registry is not null || admin.Tasks.Count > 0)
+                AskForAdmin("--restore", JsonSerializer.Serialize(admin), "Windows couldn't restore some of them.");
+            return null;
+        }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "Some of them need permission from Windows, and it was declined."; }
+        catch (Exception e) { return e.Message; }
+    }
+
+    public static bool RestoreAsAdmin(string file)
+    {
+        var job = JsonSerializer.Deserialize<AdminRestore>(File.ReadAllText(file))!;
+        var ok = true;
+        foreach (var (path, xml) in job.Tasks) ok &= CreateTask(path, xml);
+        if (job.Registry is not null) Import(job.Registry);
+        return ok;
+    }
+
+    static bool CreateTask(string path, string xml)
+    {
+        var ok = false;
+        WithLockedFile(xml, file => ok = Exec("schtasks.exe", "/create", "/tn", path, "/xml", file, "/f").Code == 0);
+        return ok;
     }
 
     /// The admin copy's whole job. One failure doesn't stop the rest.
@@ -81,32 +142,39 @@ public static class Remover
     static bool DeleteTask(string path) => Exec("schtasks.exe", "/delete", "/tn", path, "/f").Code == 0;
 
     // Goes through Windows' firewall commands because the firewall ignores direct registry edits until a restart.
-    // The ids travel in an environment variable so none of them can be read as a command.
-    static bool RemoveFirewallRules(List<string> ids)
+    static bool RemoveFirewallRules(List<string> ids) => PowerShell(
+        "$ErrorActionPreference='Stop'; $env:BUCKOFF_INPUT -split \"`n\" | ForEach-Object { Remove-NetFirewallRule -Name ([WildcardPattern]::Escape($_)) }",
+        string.Join('\n', ids)).Code == 0;
+
+    /// Input travels in an environment variable, so it can never be read as a command.
+    public static (int Code, string Output) PowerShell(string script, string input = "")
     {
-        Environment.SetEnvironmentVariable("BUCKOFF_RULES", string.Join('\n', ids));
-        return Exec(@"WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-            "$ErrorActionPreference='Stop'; $env:BUCKOFF_RULES -split \"`n\" | ForEach-Object { Remove-NetFirewallRule -Name ([WildcardPattern]::Escape($_)) }").Code == 0;
+        var start = Tool(@"WindowsPowerShell\v1.0\powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script);
+        start.Environment["BUCKOFF_INPUT"] = input;
+        return Exec(start);
     }
 
     const string Header = "Windows Registry Editor Version 5.00";
+    const string Index = "Contents.json", MyRegistry = "Registry.reg", AdminRegistry = "Registry (admin).reg";
 
     static string BackUp(string appName, List<Leftover> items)
     {
-        var text = new StringBuilder();
+        // Kept apart because the admin copy may run as a different user, with its own HKCU.
+        StringBuilder mine = new(), admins = new();
         var tasks = new List<(string Name, string Xml)>();
         foreach (var item in items)
         {
+            var text = item.Path.StartsWith(@"HKCU\") ? mine : admins;
             switch (item.Kind)
             {
                 case "Registry key": text.Append(Export(item.Path)); break;
                 case "Service": text.Append(Export($@"HKLM\{Leftovers.ServicesKey}\{item.Path}")); break;
-                case "Startup entry": AddValue(SplitValue(item.Path)); break;
-                case "Firewall rule": AddValue(($@"HKLM\{Leftovers.FirewallKey}", item.Id!)); break;
+                case "Startup entry": AddValue(text, SplitValue(item.Path)); break;
+                case "Firewall rule": AddValue(text, ($@"HKLM\{Leftovers.FirewallKey}", item.Id!)); break;
                 case "Scheduled task":
                     dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
                     scheduler.Connect();
-                    tasks.Add((item.Path.Trim('\\'), (string)scheduler.GetFolder(@"\").GetTask(item.Path).Xml));
+                    tasks.Add((item.Path, (string)scheduler.GetFolder(@"\").GetTask(item.Path).Xml));
                     break;
                 default: throw new InvalidOperationException($"Don't know how to back up a {item.Kind}.");
             }
@@ -114,16 +182,22 @@ public static class Remover
 
         var folder = Path.Combine(BackupRoot, $"{SafeName(appName)} {DateTime.Now:yyyy-MM-dd HHmmss}");
         Directory.CreateDirectory(folder);
-        if (text.Length > 0) File.WriteAllText(Path.Combine(folder, "Registry.reg"), $"{Header}\r\n\r\n{text}", Encoding.Unicode);
-        foreach (var (name, xml) in tasks) File.WriteAllText(Path.Combine(folder, $"Task {SafeName(name)}.xml"), xml, Encoding.Unicode);
+        void Save(string name, string content) => File.WriteAllText(Path.Combine(folder, name), content, Encoding.Unicode);
+        if (mine.Length > 0) Save(MyRegistry, $"{Header}\r\n\r\n{mine}");
+        if (admins.Length > 0) Save(AdminRegistry, $"{Header}\r\n\r\n{admins}");
+        var files = new Dictionary<string, string>();
+        foreach (var (name, xml) in tasks) Save(files[name] = $"Task {files.Count + 1} {SafeName(name.Trim('\\'))}.xml", xml);
         File.WriteAllText(Path.Combine(folder, "How to restore.txt"), """
-            Registry.reg: double-click it. Then restart Windows if it held services or firewall rules.
+            In Buckoff: open Backups and choose Restore. By hand:
+            Registry files: double-click them. Then restart Windows if they held services or firewall rules.
             Task files: open Task Scheduler, choose Action > Import Task, and pick the file.
             Files and folders: restore them from the Recycle Bin.
             """);
+        // Last, so a half-written backup is never offered.
+        Save(Index, JsonSerializer.Serialize(new Backup(appName, DateTime.Now, [.. items.Select(i => new[] { i.Kind, i.Path })], files)));
         return folder;
 
-        void AddValue((string Key, string Name) value)
+        static void AddValue(StringBuilder text, (string Key, string Name) value)
         {
             using var key = Open(value.Key);
             var data = key?.GetValue(value.Name, null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string
@@ -165,7 +239,7 @@ public static class Remover
 
     static void Import(string content) => WithLockedFile(content, file =>
     {
-        if (Exec("reg.exe", "import", file).Code != 0) throw new IOException("Windows couldn't remove some registry entries.");
+        if (Exec("reg.exe", "import", file).Code != 0) throw new IOException("Windows couldn't change some registry entries.");
     });
 
     /// Holds the file open so nothing can swap its contents while an admin prompt is up.
@@ -177,20 +251,21 @@ public static class Remover
             File.WriteAllText(temp, content, Encoding.Unicode);
             using var hold = new FileStream(temp, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var reader = new StreamReader(hold);
-            if (reader.ReadToEnd() != content) throw new IOException("The removal list was changed by another program.");
+            if (reader.ReadToEnd() != content) throw new IOException("Buckoff's list was changed by another program.");
             use(temp);
         }
         finally { File.Delete(temp); }
     }
 
     /// Runs one of Windows' own tools from System32, hidden.
-    static (int Code, string Output) Exec(string tool, params string[] args)
+    static (int Code, string Output) Exec(string tool, params string[] args) => Exec(Tool(tool, args));
+
+    static ProcessStartInfo Tool(string tool, params string[] args) =>
+        new(Path.Combine(Environment.SystemDirectory, tool), args) { CreateNoWindow = true, RedirectStandardOutput = true };
+
+    static (int Code, string Output) Exec(ProcessStartInfo start)
     {
-        using var process = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, tool), args)
-        {
-            CreateNoWindow = true,
-            RedirectStandardOutput = true,
-        })!;
+        using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         return (process.ExitCode, output);

@@ -76,6 +76,13 @@ static class SelfCheck
 
         Equal("0202CE12AEA396012ADD8000B20303D9", InstalledApps.PackProductCode("{21EC2020-3AEA-1069-A2DD-08002B30309D}"));
         Equal(null, InstalledApps.PackProductCode("Steam App 10"));
+
+        Equal("A.B_8wekyb", StoreApps.FamilyOf("A.B_1.2.0.0_x64__8wekyb"));
+        Equal("A.B_8wekyb", StoreApps.FamilyOf("A.B_1.3.0.0_neutral_split.scale-100_8wekyb"));
+        Equal("Café|A.B_8wekyb|2", string.Join("|", StoreApps.Parse(@"[[""A.B_2_x64__8wekyb"",""Caf\u00e9"",""P"",""20261224"",""""],[""X"","" "","""","""",""""]]").Select(a => $"{a.Name}|{a.Id}|{a.Version}")));
+        Equal("2 registry keys, 1 startup entry, 2 startup entries", new Backup("", default, [["Registry key", "a"], ["Registry key", "b"], ["Startup entry", "c"]], []).Contents + ", " + new Backup("", default, [["Startup entry", "a"], ["Startup entry", "b"]], []).Contents);
+        Equal(0, Leftovers.Find(StoreApps.Parse(@"[[""M_1_x64__8"",""Windows Media Player"",""Microsoft Corporation"","""",""""]]")[0], []).Count);
+        Equal(true, new Backup("", default, [["Registry key", "a"], ["Service", "b"]], []).NeedsRestart);
     }
 
     static void Listed(bool expected, params (string Key, object Value)[] values) =>

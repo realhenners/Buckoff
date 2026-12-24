@@ -25,6 +25,8 @@ public sealed class InstalledApp : INotifyPropertyChanged
     public string UninstallString { get; init; } = "";
     public string InstallLocation { get; init; } = "";
     public bool CanUninstall { get; init; }
+    /// Set for Microsoft Store and other packaged apps, which Windows itself removes.
+    public string? Package { get; init; }
 
     /// Changes when the app is replaced or updated.
     public (RegistryHive, RegistryView, string, string, string, long?) Stamp => (Hive, View, Id, Name, Version, SizeKb);
@@ -53,13 +55,13 @@ public sealed class InstalledApp : INotifyPropertyChanged
     };
 }
 
-/// Reads the installed-programs list. Opens every key read-only.
+/// Reads the installed-programs list, and Store apps. Opens every key read-only.
 public static class InstalledApps
 {
     const string UninstallPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall";
 
     /// `all` includes the hidden components and updates that Windows keeps off its own list.
-    public static List<InstalledApp> Read(bool all = false)
+    public static List<InstalledApp> Read(bool all = false, bool store = true)
     {
         var apps = new Dictionary<(string, string, string), InstalledApp>();
         // HKCU's list is shared between 32- and 64-bit, so it is read once.
@@ -103,11 +105,12 @@ public static class InstalledApps
                 }
             }
         }
-        return [.. apps.Values];
+        return store ? [.. apps.Values, .. StoreApps.Read()] : [.. apps.Values];
     }
 
     public static bool IsInstalled(InstalledApp app)
     {
+        if (app.Package is not null) return StoreApps.IsInstalled(app.Id);
         using var root = RegistryKey.OpenBaseKey(app.Hive, app.View);
         using var key = root.OpenSubKey($@"{UninstallPath}\{app.Id}");
         return key is not null && IsListed(n => key.GetValue(n));
@@ -139,6 +142,17 @@ public static class InstalledApps
         try
         {
             var (path, index) = ParseIcon(source);
+            if (path.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            {
+                var logo = new BitmapImage();
+                logo.BeginInit();
+                logo.CacheOption = BitmapCacheOption.OnLoad; // don't hold the app's file open
+                logo.DecodePixelWidth = 48;
+                logo.UriSource = new Uri(path);
+                logo.EndInit();
+                logo.Freeze();
+                return logo;
+            }
             using var icon = System.Drawing.Icon.ExtractIcon(path, index, 48);
             if (icon is null) return null;
             var image = Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions());

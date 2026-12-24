@@ -6,10 +6,10 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
-        if (e.Args is ["--remove", var file])
+        if (e.Args is ["--remove" or "--restore", var file])
         {
             // The admin copy started by Remover: does its job without a window.
-            try { Environment.Exit(Remover.RemoveAsAdmin(file) ? 0 : 1); }
+            try { Environment.Exit((e.Args[0] == "--remove" ? Remover.RemoveAsAdmin(file) : Remover.RestoreAsAdmin(file)) ? 0 : 1); }
             catch (Exception) { Environment.Exit(1); }
         }
 #if DEBUG
