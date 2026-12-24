@@ -1,0 +1,96 @@
+#if DEBUG
+using System.IO;
+
+namespace Buckoff;
+
+/// Run with: dotnet run -- --check
+static class SelfCheck
+{
+    public static void Run()
+    {
+        Listed(true, ("DisplayName", "A"), ("UninstallString", "x"));
+        Listed(true, ("DisplayName", "A"), ("WindowsInstaller", 1));
+        Listed(false, ("UninstallString", "x"));
+        Listed(false, ("DisplayName", " "), ("UninstallString", "x"));
+        Listed(false, ("DisplayName", "A"));
+        Listed(false, ("DisplayName", "A"), ("UninstallString", "x"), ("SystemComponent", 1));
+        Listed(false, ("DisplayName", "A"), ("UninstallString", "x"), ("ParentKeyName", "Office"));
+        Listed(false, ("DisplayName", "A"), ("UninstallString", "x"), ("ReleaseType", "Security Update"));
+
+        Equal(new DateTime(2026, 12, 24), InstalledApps.ParseDate("20261224"));
+        Equal(null, InstalledApps.ParseDate("20261399"));
+        Equal(null, InstalledApps.ParseDate(null));
+
+        Equal((@"C:\a, b\x.exe", 0), InstalledApps.ParseIcon(@"""C:\a, b\x.exe"""));
+        Equal((@"C:\x.exe", -101), InstalledApps.ParseIcon(@"C:\x.exe,-101"));
+        Equal((@"C:\x.exe", 2), InstalledApps.ParseIcon(@"""C:\x.exe"",2"));
+
+        var msi = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
+        Command((msi, "/X{A}"), "MsiExec.exe /I{A}");
+        Command((msi, "/X{A} /qb"), @"""C:\Windows\System32\msiexec.exe"" /i {A} /qb");
+        Command((msi, "/X{ID}"), "");
+        Command((@"C:\a b\un.exe", "/x \"q\""), @"""C:\a b\un.exe"" /x ""q""");
+        Command((@"C:\Program Files\A\un.exe", "/S"), @"C:\Program Files\A\un.exe /S", @"C:\Program Files\A\un.exe", @"C:\Program");
+        Command((@"C:\a b\un.exe", ""), @"C:\a b\un.exe", @"C:\a b\un.exe");
+        var rundll = Path.Combine(Environment.SystemDirectory, "rundll32.exe");
+        Command((rundll, "x.dll,Un"), "RunDll32 x.dll,Un", rundll);
+
+        InstalledApp App(string name, string publisher) => new() { Name = name, Publisher = publisher, Id = name, Hive = 0, View = 0 };
+        string Match(InstalledApp app, string[] top, params InstalledApp[] others) =>
+            string.Join("|", new Leftovers.NameMatch(app, [.. others]).In(top, _ => ["Firefox", "Thunderbird", "Updates"]).Select(m => m.Path));
+        Equal("7-Zip", Match(App("7-Zip 26.06 (x64)", "Igor Pavlov"), ["7-Zip", "7-Zip Tools", "Zip", "Microsoft"]));
+        Equal(@"Mozilla\Firefox", Match(App("Mozilla Firefox (x64 en-GB)", "Mozilla"), ["Mozilla", "Mozilla Maintenance"]));
+        Equal("Python", Match(App("Python 3.13.1", "PSF"), ["Python", "Python 3.12", "Python312"]));
+        Equal("", Match(App("Python 3.13.1", "PSF"), ["Python"], App("Python 3.12.2", "PSF")));
+        Equal("", Match(App("Valve", "Valve"), ["Valve"], App("Half-Life", "Valve Corporation")));
+        Equal("PuTTY", Match(App("PuTTY release 0.85 (64-bit)", "Simon Tatham"), ["PuTTY"]));
+        Equal("", Match(App("Update", "X"), ["Update"]));
+
+        var programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        foreach (var folder in new[] { @"C:\", @"C:\Users", programs, Environment.SystemDirectory, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData) })
+            Equal(true, Leftovers.IsProtected(folder));
+        Equal(false, Leftovers.IsProtected(programs + @"\Some App"));
+        Equal(false, Leftovers.IsInside(@"C:\Apps2\x", @"C:\Apps"));
+
+        const string run = @"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+        Equal((run, @"a\b"), Remover.SplitValue(run + @"\a\b"));
+        Equal(@"""a\\\""b""=hex(2):25,00,00,00", Remover.ValueLine(@"a\""b", "%", Microsoft.Win32.RegistryValueKind.ExpandString));
+        var file = Remover.DeletionFile([new("Registry key", @"HKLM\SOFTWARE\X", ""), new("Startup entry", run + @"\X", ""), new("Registry key", "HKCU\\Software\\A\r\n[-B", "")]);
+        Equal(true, file.Contains(@"[-HKEY_LOCAL_MACHINE\SOFTWARE\X]") && file.Contains("\"X\"=-") && !file.Contains("[-B"));
+        Equal(false, file.Contains(@"[-HKEY_CURRENT_USER\Software\Microsoft"));
+
+        List<string> owned = [@"C:\Apps\Foo"];
+        Equal(true, Leftovers.RunsFrom(@"""c:\apps\foo\x.exe"" -run", owned));
+        Equal(true, Leftovers.RunsFrom(@"\??\C:\Apps\Foo\x.exe", owned));
+        Equal(false, Leftovers.RunsFrom(@"C:\Apps\Foobar\x.exe", owned));
+        Equal(false, Leftovers.RunsFrom(@"C:\Windows\cmd.exe /c C:\Apps\Foo\x.exe", owned));
+        Equal(false, Leftovers.RunsFrom(@"C:\Apps\Foo\..\Bar\x.exe", owned));
+        Equal((@"C:\a=b\x.exe", "X (UDP in)"), Leftovers.FirewallRule(@"v2.33|Action=Allow|Dir=In|Protocol=17|Profile=Public|App=C:\a=b\x.exe|Name=X|"));
+        Equal(null, Leftovers.FirewallRule("v2.33|Action=Allow|Dir=Out|Name=Y|"));
+        Equal("a.exe|b.exe", string.Join("|", Leftovers.TaskPrograms("<Task xmlns='http://x'><Actions><Exec><Command>a.exe</Command></Exec><Exec><Command>b.exe</Command></Exec></Actions></Task>")));
+
+        Equal("", InstalledApp.FormatSize(null));
+        Equal("1 MB", InstalledApp.FormatSize(12));
+        Equal("500 MB", InstalledApp.FormatSize(500 * 1024));
+        Equal((1.5).ToString("0.0") + " GB", InstalledApp.FormatSize(1536 * 1024));
+
+        Equal("0202CE12AEA396012ADD8000B20303D9", InstalledApps.PackProductCode("{21EC2020-3AEA-1069-A2DD-08002B30309D}"));
+        Equal(null, InstalledApps.PackProductCode("Steam App 10"));
+    }
+
+    static void Listed(bool expected, params (string Key, object Value)[] values) =>
+        Equal(expected, InstalledApps.IsListed(n => values.FirstOrDefault(v => v.Key == n).Value));
+
+    static void Command((string, string) expected, string raw, params string[] files)
+    {
+        var (file, args) = Uninstaller.Command(raw, "{ID}", f => files.Contains(f, StringComparer.OrdinalIgnoreCase));
+        Equal((expected.Item1.ToLowerInvariant(), expected.Item2), (file.ToLowerInvariant(), args));
+    }
+
+    static void Equal<T>(T expected, T actual)
+    {
+        if (!EqualityComparer<T>.Default.Equals(expected, actual))
+            throw new Exception($"Expected '{expected}', got '{actual}'");
+    }
+}
+#endif
