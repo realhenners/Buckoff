@@ -3,14 +3,18 @@
 Buckoff runs an app's own uninstaller, then shows you the folders, registry keys, services and other bits it left behind. You tick what goes.
 
 > [!WARNING]
-> **Early version.** Buckoff can remove files and Windows settings. Removing services and firewall rules hasn't been fully tested yet. Try it on something unimportant first.
+> **Early version.** Buckoff can remove files and Windows settings. Removing and restoring services, firewall rules and system-wide registry keys hasn't been fully tested yet, and neither has removing Microsoft Store apps. Try it on something unimportant first.
+
+> [!CAUTION]
+> **Kaspersky flags Buckoff.** During testing, Kaspersky Premium detected a development build as `PDM:Exploit.Win32.Generic.nblk`, "suspicious activity characteristic of malware". This is a generic label for how a program behaves, and we believe it's a false alarm: Buckoff had just asked for admin rights to remove a service, firewall rules and a startup entry. Buckoff isn't code signed yet, and other antivirus programs may react the same way. Kaspersky can stop Buckoff partway through a removal and may offer to restart your PC, so save your work first. The full source is here if you'd like to check it before running it.
 
 ## What it does
 
-- **Lists your apps** with size, version and install date. Search by name or publisher, and sort by any column.
-- **Uninstalls** using the app's own uninstaller, then checks that the app is really gone.
+- **Lists your apps**, including Microsoft Store apps, with version, install date and size where Windows records it. Search by name or publisher, and sort by any column.
+- **Uninstalls** using the app's own uninstaller, or Windows itself for Store apps, then checks that the app is really gone.
 - **Finds leftovers** and tells you why each one is listed.
 - **Removes only what you tick.** Nothing is ticked for you.
+- **Restores settings** it removed, from the Backups button.
 
 ## What it looks for
 
@@ -18,13 +22,17 @@ Buckoff runs an app's own uninstaller, then shows you the folders, registry keys
 |---|---|---|
 | Folders | The app's install record, or its exact name | Recycle Bin |
 | Shortcuts | The app's exact name | Recycle Bin |
-| Registry keys | The app's exact name | Backup file |
-| Startup entries | Runs a program in the app's folder | Backup file |
-| Scheduled tasks | Runs a program in the app's folder | Backup file |
-| Services | Runs a program in the app's folder | Backup file, then restart |
-| Firewall rules | Applies to a program in the app's folder | Backup file, then restart |
+| Registry keys | The app's exact name | Backups |
+| Startup entries | Runs a program in the app's folder | Backups |
+| Scheduled tasks | Runs a program in the app's folder | Backups |
+| Services | Runs a program in the app's folder | Backups, then restart Windows |
+| Firewall rules | Applies to a program in the app's folder | Backups, then restart Windows |
 
-Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a short note on how to restore it.
+To restore settings, click **Backups**, then **Restore**. The button appears once you have a backup. Restoring overwrites any of those settings that changed since. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
+
+### Microsoft Store apps
+
+Windows removes these itself and **permanently deletes what the app saved on your PC**, such as notes and sign-ins. Buckoff can't back that up, so it warns you first. It doesn't look for leftovers afterwards, because a matching name could belong to part of Windows. The Microsoft Store, App Installer and Windows Security aren't listed because they're hard to get back.
 
 ## How it avoids removing the wrong thing
 
@@ -59,13 +67,14 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `InstalledApps.cs` | Reads the list of installed apps |
 | `Uninstaller.cs` | Runs an app's uninstaller and waits for it |
 | `Leftovers.cs` | Finds what was left behind |
-| `Remover.cs` | Backs up and removes what you ticked |
+| `StoreApps.cs` | Lists and removes Microsoft Store apps |
+| `Remover.cs` | Backs up, removes and restores what you ticked |
 | `Motion.cs` | Animations |
 | `MainWindow.xaml` | The window and its styling |
 
 ## Not supported yet
 
-- Microsoft Store apps
+- Sizes for Microsoft Store apps
 - Drivers, file associations and COM entries
 - Watching an install to record what it adds
 
