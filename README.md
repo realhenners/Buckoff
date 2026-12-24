@@ -3,7 +3,7 @@
 Buckoff runs an app's own uninstaller, then shows you the folders, registry keys, services and other bits it left behind. You tick what goes.
 
 > [!WARNING]
-> **Early version.** Buckoff can remove files and Windows settings. Removing and restoring services, firewall rules and system-wide registry keys hasn't been fully tested yet, and neither has removing Microsoft Store apps. Try it on something unimportant first.
+> **Early version.** Buckoff can remove files and Windows settings. Removing and restoring every kind of setting listed below, and removing a Microsoft Store app, has been tested with made-up apps, partly in Windows Sandbox. It hasn't been tested much with real apps yet, so try it on something unimportant first.
 
 > [!CAUTION]
 > **Kaspersky flags Buckoff.** During testing, Kaspersky Premium detected a development build as `PDM:Exploit.Win32.Generic.nblk`, "suspicious activity characteristic of malware". This is a generic label for how a program behaves, and we believe it's a false alarm: Buckoff had just asked for admin rights to remove a service, firewall rules and a startup entry. Buckoff isn't code signed yet, and other antivirus programs may react the same way. Kaspersky can stop Buckoff partway through a removal and may offer to restart your PC, so save your work first. The full source is here if you'd like to check it before running it.
