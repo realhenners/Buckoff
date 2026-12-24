@@ -1,4 +1,11 @@
 <Application x:Class="Buckoff.App"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             StartupUri="MainWindow.xaml" />
+             StartupUri="MainWindow.xaml">
+    <Application.Resources>
+        <!-- App.xaml.cs sets these to zero when Windows' animations are switched off -->
+        <Duration x:Key="Quick">0:0:0.14</Duration>
+        <Duration x:Key="Medium">0:0:0.26</Duration>
+        <Duration x:Key="Springy">0:0:0.55</Duration>
+    </Application.Resources>
+</Application>

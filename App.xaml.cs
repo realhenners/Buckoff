@@ -30,6 +30,8 @@ public partial class App : Application
             Environment.Exit(0);
         }
 #endif
+        if (!Motion.On)
+            foreach (var key in new[] { "Quick", "Medium", "Springy" }) Resources[key] = new Duration(TimeSpan.Zero);
         base.OnStartup(e);
     }
 }

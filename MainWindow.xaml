@@ -17,8 +17,12 @@
         <SolidColorBrush x:Key="Rule" Color="#37925A" />
         <SolidColorBrush x:Key="Quiet" Color="#A9B8AE" />
 
-        <!-- Same path as logo.svg -->
-        <Geometry x:Key="Horse">F0 M240.90 0.44L567.87 0.44L505.04 63.27L505.04 271.61L396.55 323.19L350.57 277.21A114.75 114.75 0 0 0 217.29 128.04L264.08 174.83L264.08 261.48L177.18 261.48L130.14 214.44A114.75 114.75 0 0 0 273.94 350.31L404.69 481.06L240.90 481.06A240.31 240.31 0 0 1 240.90 0.44ZM371.78 97.15a23.2 23.2 0 1 0 46.4 0a23.2 23.2 0 1 0 -46.4 0Z</Geometry>
+        <CubicEase x:Key="EaseOut" EasingMode="EaseOut" />
+        <BackEase x:Key="Overshoot" EasingMode="EaseOut" Amplitude="0.6" />
+        <ElasticEase x:Key="Spring" EasingMode="EaseOut" Oscillations="2" Springiness="5" />
+
+        <!-- logo.svg, with the leg carried on 120 units further so it stays joined to the bar when the horse kicks -->
+        <Geometry x:Key="Horse">F0 M240.90 0.44L567.87 0.44L505.04 63.27L505.04 271.61L396.55 323.19L350.57 277.21A114.75 114.75 0 0 0 217.29 128.04L264.08 174.83L264.08 261.48L177.18 261.48L130.14 214.44A114.75 114.75 0 0 0 273.94 350.31L524.69 601.06L240.90 601.06L240.90 481.06A240.31 240.31 0 0 1 240.90 0.44ZM371.78 97.15a23.2 23.2 0 1 0 46.4 0a23.2 23.2 0 1 0 -46.4 0Z</Geometry>
 
         <Style x:Key="Gripper" TargetType="Thumb">
             <Setter Property="Width" Value="8" />
@@ -34,6 +38,7 @@
             <Setter Property="Foreground" Value="White" />
             <Setter Property="Height" Value="34" />
             <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="DataGridColumnHeader">
@@ -51,6 +56,9 @@
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Underline" Property="Background" Value="{StaticResource Gate}" />
+                            </Trigger>
+                            <Trigger Property="CanUserSort" Value="False">
+                                <Setter Property="Cursor" Value="Arrow" />
                             </Trigger>
                             <Trigger Property="SortDirection" Value="Ascending">
                                 <Setter TargetName="Arrow" Property="Visibility" Value="Visible" />
@@ -78,21 +86,42 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="DataGridRow">
-                        <Grid x:Name="Back" Background="Transparent">
+                        <Grid Background="Transparent">
+                            <Border x:Name="Glow" Background="{StaticResource Hover}" Opacity="0" />
                             <Border x:Name="Line" BorderBrush="{StaticResource Rule}" BorderThickness="0,0,0,1" />
-                            <!-- The ear: full width along the top, cut back at 45 degrees. Reaches 1px under the button so no seam shows -->
-                            <Path x:Name="Ear" Data="M46,0 L47,0 L47,46 L0,46 Z" Fill="{StaticResource Gate}"
-                                  HorizontalAlignment="Right" Visibility="Collapsed" />
+                            <!-- Ends like the ear: full width along the top, cut back at 45 degrees. 1px short so no fringe shows around the button -->
+                            <Grid>
+                                <Grid.RenderTransform><ScaleTransform x:Name="Sweep" ScaleX="0" /></Grid.RenderTransform>
+                                <Border Background="Black" Margin="0,0,45,0" />
+                                <Path Data="M0,0 L45,0 L0,45 L0,46 Z" Fill="Black" Width="46" HorizontalAlignment="Right" />
+                            </Grid>
                             <DataGridCellsPresenter ItemsPanel="{TemplateBinding ItemsPanel}" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Back" Property="Background" Value="{StaticResource Hover}" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Glow" Storyboard.TargetProperty="Opacity" To="1" Duration="{StaticResource Quick}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Glow" Storyboard.TargetProperty="Opacity" To="0" Duration="{StaticResource Medium}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.ExitActions>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Back" Property="Background" Value="Black" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Sweep" Storyboard.TargetProperty="ScaleX" From="0" To="1" Duration="{StaticResource Medium}" EasingFunction="{StaticResource EaseOut}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Sweep" Storyboard.TargetProperty="ScaleX" To="0" Duration="0" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.ExitActions>
                                 <Setter TargetName="Line" Property="Visibility" Value="Collapsed" />
-                                <Setter TargetName="Ear" Property="Visibility" Value="Visible" />
                                 <Setter Property="Foreground" Value="White" />
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -124,6 +153,7 @@
 
         <!-- Both ends cut at the angle of the ear -->
         <Style x:Key="CutButton" TargetType="Button">
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Width" Value="150" />
             <Setter Property="Height" Value="46" />
             <Setter Property="FontSize" Value="15" />
@@ -133,12 +163,40 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
-                        <Grid>
-                            <Path x:Name="Shape" Data="M46,0 L150,0 L104,46 L0,46 Z" Fill="{TemplateBinding Background}" />
+                        <Grid RenderTransformOrigin="0.5,0.5">
+                            <Grid.RenderTransform>
+                                <TransformGroup>
+                                    <ScaleTransform x:Name="Press" />
+                                    <TranslateTransform x:Name="Arrive" />
+                                </TransformGroup>
+                            </Grid.RenderTransform>
+                            <Path Data="M46,0 L150,0 L104,46 L0,46 Z" Fill="{TemplateBinding Background}" />
+                            <Path x:Name="Lit" Data="M46,0 L150,0 L104,46 L0,46 Z" Fill="White" Opacity="0" />
                             <Border x:Name="Focus" Height="2" Width="70" Margin="0,24,0,0" Background="{TemplateBinding Foreground}" Visibility="Collapsed" />
                             <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
+                            <Trigger Property="IsVisible" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Arrive" Storyboard.TargetProperty="X" From="36" To="0" Duration="{StaticResource Medium}" EasingFunction="{StaticResource Overshoot}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="0.9" Duration="{StaticResource Quick}" EasingFunction="{StaticResource EaseOut}" />
+                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="0.9" Duration="{StaticResource Quick}" EasingFunction="{StaticResource EaseOut}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleX" To="1" Duration="{StaticResource Springy}" EasingFunction="{StaticResource Spring}" />
+                                        <DoubleAnimation Storyboard.TargetName="Press" Storyboard.TargetProperty="ScaleY" To="1" Duration="{StaticResource Springy}" EasingFunction="{StaticResource Spring}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.ExitActions>
+                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
                                 <Setter Property="Opacity" Value="0.4" />
                             </Trigger>
@@ -146,7 +204,16 @@
                                 <Setter TargetName="Focus" Property="Visibility" Value="Visible" />
                             </Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Shape" Property="Fill" Value="White" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Lit" Storyboard.TargetProperty="Opacity" To="1" Duration="{StaticResource Quick}" EasingFunction="{StaticResource EaseOut}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                                <Trigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Lit" Storyboard.TargetProperty="Opacity" To="0" Duration="{StaticResource Quick}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.ExitActions>
                                 <!-- On the label itself: a row style that sets Foreground would win over the button -->
                                 <Setter TargetName="Label" Property="TextElement.Foreground" Value="Black" />
                                 <Setter TargetName="Focus" Property="Background" Value="Black" />
@@ -193,18 +260,27 @@
         <!-- Draws in the row's text colour, so it flips on a selected row -->
         <Style x:Key="TickBox" TargetType="CheckBox">
             <Setter Property="Focusable" Value="False" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
                         <Grid Background="Transparent">
                             <Border Width="20" Height="20" BorderThickness="2" BorderBrush="{TemplateBinding Foreground}" Margin="12,0,0,0">
-                                <Path x:Name="Mark" Data="M0,0 L16,0 L0,16 Z" Fill="{TemplateBinding Foreground}" Visibility="Collapsed" />
+                                <Path x:Name="Mark" Data="M0,0 L16,0 L0,16 Z" Fill="{TemplateBinding Foreground}" Visibility="Collapsed">
+                                    <Path.RenderTransform><ScaleTransform x:Name="Pop" /></Path.RenderTransform>
+                                </Path>
                             </Border>
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Mark" Property="Visibility" Value="Visible" />
+                                <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Pop" Storyboard.TargetProperty="ScaleX" From="0" To="1" Duration="{StaticResource Medium}" EasingFunction="{StaticResource EaseOut}" />
+                                        <DoubleAnimation Storyboard.TargetName="Pop" Storyboard.TargetProperty="ScaleY" From="0" To="1" Duration="{StaticResource Medium}" EasingFunction="{StaticResource EaseOut}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -270,15 +346,16 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <Grid Height="124">
+        <!-- Clipped so the horse can move in and out of the bar below -->
+        <Grid Height="124" ClipToBounds="True">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <!-- Sunk 2px into the black column bar so no seam shows between them -->
-            <Path Data="{StaticResource Horse}" Fill="Black" Stretch="Uniform" Height="108"
-                  VerticalAlignment="Bottom" Margin="24,0,0,-2" />
+            <!-- The logo part is 108 high and sunk 2px into the bar; the other 27 is the hidden leg -->
+            <Path x:Name="Mascot" Data="{StaticResource Horse}" Fill="Black" Stretch="Uniform" Height="135"
+                  VerticalAlignment="Bottom" Margin="24,0,0,-29" />
             <StackPanel Grid.Column="1" VerticalAlignment="Bottom" Margin="20,0,24,16">
                 <TextBlock Text="Buckoff" FontSize="44" FontWeight="Bold" TextOptions.TextFormattingMode="Ideal" />
                 <TextBlock x:Name="Summary" Text="Reading installed apps…" FontSize="16"
@@ -298,17 +375,28 @@
                         <ControlTemplate TargetType="TextBox">
                             <Grid Background="Transparent">
                                 <ScrollViewer x:Name="PART_ContentHost" VerticalAlignment="Center" />
-                                <Border x:Name="Line" Height="2" Margin="2,0,0,9" VerticalAlignment="Bottom" />
+                                <Border Height="2" Margin="2,0,0,9" VerticalAlignment="Bottom" Background="{StaticResource Gate}">
+                                    <Border.RenderTransform><ScaleTransform x:Name="Grow" ScaleX="0" /></Border.RenderTransform>
+                                </Border>
                             </Grid>
                             <ControlTemplate.Triggers>
                                 <Trigger Property="IsKeyboardFocused" Value="True">
-                                    <Setter TargetName="Line" Property="Background" Value="{StaticResource Gate}" />
+                                    <Trigger.EnterActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Grow" Storyboard.TargetProperty="ScaleX" To="1" Duration="{StaticResource Medium}" EasingFunction="{StaticResource EaseOut}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.EnterActions>
+                                    <Trigger.ExitActions>
+                                    <BeginStoryboard><Storyboard>
+                                        <DoubleAnimation Storyboard.TargetName="Grow" Storyboard.TargetProperty="ScaleX" To="0" Duration="{StaticResource Quick}" EasingFunction="{StaticResource EaseOut}" />
+                                    </Storyboard></BeginStoryboard>
+                                </Trigger.ExitActions>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
                     </TextBox.Template>
                 </TextBox>
-                <Button x:Name="ClearSearch" HorizontalAlignment="Right" Width="44" Visibility="Collapsed"
+                <Button x:Name="ClearSearch" HorizontalAlignment="Right" Width="44" Visibility="Collapsed" Cursor="Hand"
                         AutomationProperties.Name="Clear search" ToolTip="Clear search (Esc)" Click="ClearSearch_Click">
                     <Button.Template>
                         <ControlTemplate TargetType="Button">
@@ -417,7 +505,7 @@
             </DataGrid.Columns>
         </DataGrid>
 
-        <Grid x:Name="Prompt" Grid.Row="2" Background="Black" Height="84" Visibility="Collapsed" TextElement.Foreground="White">
+        <Grid x:Name="Prompt" Grid.Row="2" Background="Black" Height="84" Visibility="Collapsed" ClipToBounds="True" TextElement.Foreground="White">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition />
                 <ColumnDefinition Width="Auto" />

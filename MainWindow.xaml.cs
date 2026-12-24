@@ -38,6 +38,7 @@ public partial class MainWindow : Window
 
     async void Window_Loaded(object sender, RoutedEventArgs e)
     {
+        Motion.Rise(Mascot);
         view = CollectionViewSource.GetDefaultView(apps);
         view.Filter = Matches;
         view.SortDescriptions.Add(new(nameof(InstalledApp.Name), ListSortDirection.Ascending));
@@ -49,6 +50,8 @@ public partial class MainWindow : Window
     // Picks up anything installed or removed while the user was in another window.
     async void Window_Activated(object? sender, EventArgs e)
     {
+        // Uninstall reloads by itself, after it has thrown the row off.
+        if (running is not null) return;
         await Reload();
         if (LeftoverList.IsVisible && !removing && leftoversOf is { } app) await ShowLeftovers(app, again: true);
     }
@@ -106,6 +109,7 @@ public partial class MainWindow : Window
         var gone = false;
         using var stop = running = new CancellationTokenSource();
         List.Tag = "busy";
+        Motion.Buck(Mascot, keepGoing: true);
         ShowPrompt($"Uninstalling {app.Name}", "Finish the steps in its uninstaller.", "Stop waiting");
         try
         {
@@ -125,10 +129,19 @@ public partial class MainWindow : Window
         finally
         {
             running = null;
-            List.Tag = null;
+            if (!gone) List.Tag = null;
+            Motion.Rest(Mascot);
         }
-        await Reload();
-        if (gone) await ShowLeftovers(app);
+        if (gone)
+        {
+            Motion.Buck(Mascot);
+            var putBack = await Motion.ThrowOff(List, [app]);
+            await Reload();
+            putBack();
+            List.Tag = null;
+            await ShowLeftovers(app);
+        }
+        else await Reload();
     }
 
     /// Shows what the app left behind, with nothing ticked.
@@ -165,6 +178,7 @@ public partial class MainWindow : Window
         LeftoverList.ItemsSource = found;
         LeftoverList.Visibility = Visibility.Visible;
         AppsView.Visibility = SearchTab.Visibility = Visibility.Collapsed;
+        if (!again) Motion.Enter(LeftoverList, from: 60);
         ShowChoice();
     }
 
@@ -203,7 +217,7 @@ public partial class MainWindow : Window
         if (removing) return;
         removing = true;
         var chosen = Shown.Where(f => f.Ticked).ToList();
-        LeftoverList.IsEnabled = false;
+        LeftoverList.IsHitTestVisible = false;
         ShowPrompt($"Removing {Things(chosen.Count)}", "Windows may ask for permission.", "");
         PromptDismiss.Visibility = Visibility.Collapsed;
         var window = new WindowInteropHelper(this).Handle;
@@ -222,7 +236,11 @@ public partial class MainWindow : Window
             });
             var failed = chosen.Count - removed.Count;
             KeepTicks(chosen, left);
+            if (removed.Count > 0) Motion.Buck(Mascot);
+            var goneKeys = removed.Select(r => r.Key).ToHashSet();
+            var putBack = await Motion.ThrowOff(LeftoverList, chosen.Where(c => goneKeys.Contains(c.Key)));
             LeftoverList.ItemsSource = left;
+            putBack();
             if (left.Count == 0) ShowApps();
 
             var where = new List<string>();
@@ -237,13 +255,14 @@ public partial class MainWindow : Window
         finally
         {
             removing = false;
-            LeftoverList.IsEnabled = true;
+            LeftoverList.IsHitTestVisible = true;
         }
     }
 
     void ShowApps()
     {
         leftoversOf = null;
+        if (LeftoverList.IsVisible) Motion.Enter(AppsView, from: -60);
         LeftoverList.Visibility = Visibility.Collapsed;
         LeftoverList.ItemsSource = null;
         AppsView.Visibility = SearchTab.Visibility = Visibility.Visible;
@@ -263,7 +282,7 @@ public partial class MainWindow : Window
         PromptGo.Visibility = goText is null ? Visibility.Collapsed : Visibility.Visible;
         PromptGo.IsEnabled = onGo is not null;
         go = onGo;
-        Prompt.Visibility = Visibility.Visible;
+        Motion.Slide(Prompt, 84, open: true);
     }
 
     void Dismiss_Click(object sender, RoutedEventArgs e) => Dismiss();
@@ -273,7 +292,7 @@ public partial class MainWindow : Window
         if (removing) return;
         go = null;
         running?.Cancel();
-        Prompt.Visibility = Visibility.Collapsed;
+        Motion.Slide(Prompt, 84, open: false);
         ShowApps();
         List.Focus();
     }
