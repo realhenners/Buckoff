@@ -52,6 +52,7 @@ try {
     New-App Gone @{ InstallLocation = 'C:\Buckoff Test Gone'; UninstallString = 'C:\Buckoff Test Gone\remove.exe' }
     New-App One @{ UninstallString = (Remove-Entry One) }
     New-App Two @{ UninstallString = (Remove-Entry Two) }
+    if (-not (Test-Path "HKCU:\$run")) { [void](New-Item "HKCU:\$run") } # a new PC has none
     Set-ItemProperty "HKCU:\$run" 'Buckoff Test Start' "$cmd /c rem"
     New-Folder $old
     New-Command "$types\BuckoffTest.Old\shell\open\command" "`"$local\Programs\Buckoff Test Old\old.exe`" `"%1`""
