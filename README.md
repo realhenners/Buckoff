@@ -100,11 +100,11 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `Motion.cs` | Animations |
 | `MainWindow.xaml` | The window and its styling |
 | `installer/` | The installer and Buckoff's own uninstaller |
-| `package.ps1` | Builds everything a release needs |
+| `package.ps1` | Builds everything a release needs. Kaspersky may block it, so GitHub runs it for releases |
 
 ### Making a release
 
-1. Set the version in `Buckoff.csproj`, then push a tag such as `v1.3.0`. GitHub builds a draft release.
+1. Set the version in `Buckoff.csproj`, then push a tag such as `v1.3.0`. GitHub builds and tests the installer, then drafts a release.
 2. Download its `Buckoff-Setup` file and test it.
 3. Publish the draft.
 

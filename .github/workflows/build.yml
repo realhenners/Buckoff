@@ -25,28 +25,48 @@ jobs:
           $check = Start-Process (Get-Item bin\Debug\*\Buckoff.exe) --check -Wait -PassThru -NoNewWindow
           exit $check.ExitCode
 
-  # Pushing a tag like v1.3.0 makes a draft release. Publishing it stays a manual step.
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: check
+  installer:
     runs-on: windows-latest
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
-      - name: Build the installer and zip, and draft the release
+      - name: Build the installer and zip
+        shell: pwsh
+        run: .\package.ps1
+      - name: Install, update and uninstall it
+        shell: pwsh
+        run: .\installer\test.ps1 (Get-Item dist\Buckoff-Setup-*.exe).FullName
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Buckoff
+          path: dist
+          if-no-files-found: error
+          retention-days: 14
+
+  # Pushing a tag like v1.3.0 makes a draft release from the files that were just tested. Publishing it stays a manual step.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, installer]
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: Buckoff
+          path: dist
+      - name: Draft the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $version = $env:TAG.Substring(1)
-          $built = ([xml](Get-Content Buckoff.csproj)).SelectSingleNode('//Version').InnerText
-          if ($built -ne $version) { throw "The tag says $version but Buckoff.csproj says $built." }
-          .\package.ps1
-          gh release create $env:TAG "dist\Buckoff-Setup-$version.exe" "dist\Buckoff-$version-portable.zip" --draft --verify-tag --title "Buckoff $version" --generate-notes
+          # Fails if the tag and the version in Buckoff.csproj don't match.
+          $files = (Get-Item "dist\Buckoff-Setup-$version.exe").FullName, (Get-Item "dist\Buckoff-$version-portable.zip").FullName
+          gh release create $env:TAG @files --draft --verify-tag --title "Buckoff $version" --generate-notes
