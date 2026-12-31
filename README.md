@@ -7,7 +7,7 @@ Buckoff runs an app's own uninstaller, then shows you the folders, registry keys
 For 64-bit Windows. It's free, and nothing else needs installing first.
 
 > [!WARNING]
-> **Early version.** Buckoff can remove files and Windows settings. Removing and restoring every kind of setting listed below, and removing a Microsoft Store app, has been tested in Windows Sandbox. Only a couple of real apps have been tested from start to finish, so try it on something unimportant first.
+> **Early version.** Buckoff can remove files and Windows settings. Removing and restoring every kind of setting listed below, and removing a Microsoft Store app, has been tested in Windows Sandbox, and GitHub repeats most of those tests with fake apps before each release. Only a few real apps have been tested from start to finish, so try it on something unimportant first.
 
 > [!CAUTION]
 > **Kaspersky flags Buckoff.** During testing, Kaspersky Premium detected a development build as `PDM:Exploit.Win32.Generic.nblk`, "suspicious activity characteristic of malware". This is a generic label for how a program behaves, and we believe it's a false alarm: Buckoff had just asked for admin rights to remove a service, firewall rules and a startup entry. It happened again with a later build, and that time Kaspersky's report showed it blocking PowerShell, which Buckoff used to remove firewall rules. From version 1.5.0, Buckoff asks the firewall directly instead. Kaspersky didn't react when we removed a firewall rule that way, but that was one test on one PC. Buckoff isn't code signed yet, and other antivirus programs may react the same way. Kaspersky can stop Buckoff partway through a removal and may offer to restart your PC, so save your work first. The full source is here if you'd like to check it before running it.
@@ -151,7 +151,6 @@ powershell -STA -ExecutionPolicy Bypass -File tests\click.ps1 (Get-Item bin\Debu
 - Drivers
 - Force uninstalling Windows Installer (MSI) apps
 - Scheduled tasks and services in the startup list
-- Watching an install to record what it adds
 
 ## Licence
 
