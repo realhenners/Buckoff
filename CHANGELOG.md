@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.3.0 (not released yet)
+## 1.3.0 (31 December 2026)
 
 - Added a proper installer, which replaces the setup script
 - Added updating from inside Buckoff. It asks before it ever checks
