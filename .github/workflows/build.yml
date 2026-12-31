@@ -24,6 +24,19 @@ jobs:
           # Buckoff is a window app, so the shell wouldn't wait for it by itself.
           $check = Start-Process (Get-Item bin\Debug\*\Buckoff.exe) --check -Wait -PassThru -NoNewWindow
           exit $check.ExitCode
+      - name: Click through the app
+        shell: pwsh
+        run: |
+          # Windows PowerShell, because it comes with what's needed to click things.
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File tests\click.ps1 (Get-Item bin\Debug\*\Buckoff.exe).FullName
+          exit $LASTEXITCODE
+      - name: Keep a picture of what went wrong
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Failed click-through
+          path: ${{ runner.temp }}/buckoff-test-failed.png
+          if-no-files-found: ignore
 
   installer:
     runs-on: windows-latest
@@ -38,6 +51,13 @@ jobs:
       - name: Install, update and uninstall it
         shell: pwsh
         run: .\installer\test.ps1 (Get-Item dist\Buckoff-Setup-*.exe).FullName
+      - name: Keep a picture of what went wrong
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: Failed update
+          path: ${{ runner.temp }}/buckoff-test-failed.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v7
         with:
           name: Buckoff

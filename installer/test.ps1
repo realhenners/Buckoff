@@ -53,5 +53,9 @@ $held = [IO.File]::Open("$target\Buckoff.dll", 'Open', 'Read', 'None')
 try { Check 'reports an update that was blocked' ((Run $Setup '/S') -eq 1) } finally { $held.Close() }
 Check 'kept the old copy whole' ((@(Get-ChildItem $target -Recurse -File).Count -eq $files) -and (Test-Tidy))
 
+# Windows PowerShell, because it comes with what's needed to click things.
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "$PSScriptRoot\..\tests\update.ps1"
+if ($LASTEXITCODE) { throw 'FAILED: updating from inside Buckoff' }
+
 Check 'uninstalls' ((Run "$target\Uninstall.exe" '/S' $target) -eq 0)
 Check 'leaves nothing behind' ((Wait-For { -not (Test-Path $target) }) -and (Test-Tidy) -and -not (Test-Path $link) -and -not (Test-Path $entry))

@@ -102,6 +102,12 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 dotnet run -- --old     # list old leftovers, startup apps and browser extensions; changes nothing
 ```
 
+`tests\click.ps1` clicks through a real copy of Buckoff. On your own PC it only does the parts that need no admin rights, using fake apps that it removes afterwards. Close Buckoff first, and don't use the PC until it's done:
+
+```powershell
+powershell -STA -ExecutionPolicy Bypass -File tests\click.ps1 (Get-Item bin\Debug\*\Buckoff.exe).FullName
+```
+
 | File | Job |
 |---|---|
 | `InstalledApps.cs` | Reads the list of installed apps |
@@ -119,6 +125,7 @@ dotnet run -- --old     # list old leftovers, startup apps and browser extension
 | `Motion.cs` | Animations |
 | `MainWindow.xaml` | The window and its styling |
 | `TitleBar.xaml` | The window buttons, shared with the installer |
+| `tests/` | Click through the real window with fake apps. GitHub runs these on every change |
 | `installer/` | The installer and Buckoff's own uninstaller |
 | `package.ps1` | Builds everything a release needs. Kaspersky may block it, so GitHub runs it for releases |
 
