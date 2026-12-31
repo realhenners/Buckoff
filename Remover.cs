@@ -286,27 +286,25 @@ public static partial class Remover
     // Asks the firewall itself, because it ignores direct registry edits until a restart.
     static bool RemoveFirewallRules(List<string> ids)
     {
-        var ok = true;
-        foreach (var id in ids)
+        var rules = FirewallRules(ids);
+        var ok = rules.Count == ids.Count;
+        foreach (var rule in rules)
         {
-            try
-            {
-                if (FirewallRule(id) is { } rule) rule.Delete_();
-                else ok = false;
-            }
+            try { rule.Delete_(); }
             catch (COMException) { ok = false; }
         }
         return ok;
     }
 
-    /// Windows' own record of a firewall rule. Found by ID, because different rules often share a name.
-    public static dynamic? FirewallRule(string id)
+    /// Windows' own records of these firewall rules. Found by ID, because different rules often share a name.
+    public static List<dynamic> FirewallRules(List<string> ids)
     {
         dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator")!)!;
-        var firewall = locator.ConnectServer(".", @"root\StandardCimv2");
-        foreach (var rule in firewall.ExecQuery($"SELECT * FROM MSFT_NetFirewallRule WHERE InstanceID='{id.Replace(@"\", @"\\").Replace("'", @"\'")}'"))
-            if ((string)rule.InstanceID == id) return rule;
-        return null;
+        var found = new List<dynamic>();
+        foreach (var rule in locator.ConnectServer(".", @"root\StandardCimv2").ExecQuery("SELECT * FROM MSFT_NetFirewallRule"))
+            // Not rule.InstanceID: C# only gets that right for the first rule it reads.
+            if (ids.Contains((string)rule.Properties_.Item("InstanceID").Value)) found.Add(rule);
+        return found;
     }
 
     /// Input travels in an environment variable, so it can never be read as a command.

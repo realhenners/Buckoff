@@ -22,8 +22,8 @@ Check 'adds the app, shortcut and list entry' ((Test-Path $exe) -and (Test-Path 
 Check 'lists the right version' ((Get-ItemProperty $entry).DisplayVersion -like "$((Get-Item $exe).VersionInfo.FileVersion)*")
 $files = @(Get-ChildItem $target -Recurse -File).Count
 
-# The admin half of a removal. Two rules share a name, and only the chosen one may go.
-$rules = '{B0C0FF00-0000-0000-0000-000000000001}', "TCP Query User{B0C0FF00-0000-0000-0000-000000000002}C:\it's gone\a.exe"
+# The admin half of a removal. Three rules share a name, and only the two chosen ones may go.
+$rules = '{B0C0FF00-0000-0000-0000-000000000001}', "TCP Query User{B0C0FF00-0000-0000-0000-000000000002}C:\it's gone\a.exe", "UDP Query User{B0C0FF00-0000-0000-0000-000000000003}C:\it's gone\a.exe"
 $rules | ForEach-Object { New-NetFirewallRule -Name $_ -DisplayName 'Buckoff test' -Program 'C:\gone\a.exe' | Out-Null }
 $run = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
 Set-ItemProperty $run 'Buckoff test' 'C:\gone\a.exe'
@@ -32,7 +32,7 @@ function Remove-Items($items) {
     ConvertTo-Json @($items) -Compress | Set-Content "$env:TEMP\job.json" -Encoding Unicode
     Run $exe "--remove `"$env:TEMP\job.json`""
 }
-Check 'removes a firewall rule and a startup entry' ((Remove-Items @(@('Firewall rule', $rules[1]), @('Startup entry', 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Buckoff test'))) -eq 0)
+Check 'removes two firewall rules and a startup entry' ((Remove-Items @(@('Firewall rule', $rules[1]), @('Firewall rule', $rules[2]), @('Startup entry', 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run\Buckoff test'))) -eq 0)
 Check 'left the rule with the same name' ((Get-Rules) -eq $rules[0] -and @(Get-Rules).Count -eq 1)
 Check 'startup entry is gone' ((Get-Item $run).GetValueNames() -notcontains 'Buckoff test')
 Check 'says when a rule was not there' ((Remove-Items @(, @('Firewall rule', $rules[1]))) -eq 1)
