@@ -21,6 +21,10 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 - **Force uninstalls** apps whose uninstaller is missing or broken, from the right-click menu. You see everything it found first.
 - **Handles Steam and Epic games.** Steam removes its own. For Epic games, Buckoff opens the launcher and notices when the game is gone.
 - **Finds leftovers** and tells you why each one is listed.
+- **Finds old leftovers** from apps you removed before you had Buckoff.
+- **Shows what starts with Windows**, and turns it on or off the way Task Manager does.
+- **Lists browser extensions** from Chrome, Edge, Brave, Vivaldi, Opera and Firefox, and takes you to the page that removes them.
+- **Finds an app by its window.** Drag the crosshair onto the window and let go.
 - **Removes only what you tick.** Nothing is ticked for you.
 - **Puts back** the files and settings it removed, from Backups in the menu.
 
@@ -40,6 +44,10 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 
 To put things back, open **Menu**, then **Backups**, open one to see everything in it, and click **Restore**. Restoring overwrites any of those settings that changed since, but never replaces a file. Files can only come back until you empty the Recycle Bin. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
 
+### Old leftovers
+
+**Menu**, then **Old leftovers**, looks for shortcuts, services, file associations and other settings that start a program whose whole folder is gone. It then looks for anything else that app left. An app that left only a folder behind isn't found, because nothing proves that the folder is unused.
+
 ### Microsoft Store apps
 
 Windows removes these itself and **permanently deletes what the app saved on your PC**, such as notes and sign-ins. Buckoff can't back that up, so it warns you first. It doesn't look for leftovers afterwards, because a matching name could belong to part of Windows. The Microsoft Store, App Installer and Windows Security aren't listed because they're hard to get back.
@@ -48,6 +56,7 @@ Windows removes these itself and **permanently deletes what the app saved on you
 
 - Anything another installed app still uses is skipped, and so are Windows' own folders.
 - It scans again right before removing, and stops if the app has been reinstalled.
+- Extensions are removed by the browser, not by Buckoff, so the browser's own records stay right.
 - Settings are only removed once their backup exists.
 - Menus and link types that every app shares, such as the right-click menu for folders, are never listed.
 - Force uninstall refuses apps with a driver in their folder. It isn't offered for Windows Installer apps, which keep records of their own.
@@ -90,6 +99,7 @@ This puts the installer and the portable zip in `dist`.
 dotnet run              # start the app
 dotnet run -- --check   # run the self-checks
 dotnet run -- --scan    # list what would match for every installed app; changes nothing
+dotnet run -- --old     # list old leftovers, startup apps and browser extensions; changes nothing
 ```
 
 | File | Job |
@@ -99,6 +109,9 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `Leftovers.cs` | Finds what was left behind |
 | `StoreApps.cs` | Lists and removes Microsoft Store apps |
 | `Remover.cs` | Backs up, removes and restores what you ticked |
+| `Startup.cs` | Lists what starts with Windows and switches it on or off |
+| `Extensions.cs` | Lists browser extensions |
+| `Pointer.cs` | Finds the program behind a window |
 | `Sizes.cs` | Works out sizes Windows doesn't record |
 | `InUse.cs` | Finds which programs have files open |
 | `Settings.cs` | Remembers the window's size, sorting and update choice |
@@ -119,6 +132,7 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 
 - Drivers
 - Force uninstalling Windows Installer (MSI) apps
+- Scheduled tasks and services in the startup list
 - Watching an install to record what it adds
 
 ## Licence

@@ -15,6 +15,8 @@ public sealed record Backup(string App, DateTime When, string[][] Items, Diction
 {
     [System.Text.Json.Serialization.JsonIgnore] public string Folder { get; init; } = "";
 
+    /// "Krita's", "Old apps'"
+    [System.Text.Json.Serialization.JsonIgnore] public string Whose => App + (App.EndsWith('s') ? "'" : "'s");
     public string WhenText => When.ToString("d MMM yyyy, HH:mm");
     public string Contents => string.Join(", ", Items.GroupBy(i => i[0] == "COM entry" ? i[0] : i[0].ToLowerInvariant()).Select(g => g.Count() == 1 ? $"1 {g.Key}" : $"{g.Count()} {Plural(g.Key)}"));
     /// Files stay in the Recycle Bin; the backup only knows where they were. Backups from before 1.4 don't list them.
@@ -188,7 +190,7 @@ public static partial class Remover
     }
 
     /// Runs a second copy of Buckoff as admin, so there is one prompt however many items there are.
-    static void AskForAdmin(string job, string content, string failure) => WithLockedFile(content, file =>
+    public static void AskForAdmin(string job, string content, string failure) => WithLockedFile(content, file =>
     {
         using var admin = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"{job} \"{file}\"") { UseShellExecute = true, Verb = "runas" })!;
         admin.WaitForExit();

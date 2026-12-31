@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0 (not released yet)
+
+- Added Startup apps: see what starts with Windows, and turn it on or off
+- Added Browser extensions: see them all in one list, and jump to the page that removes them
+- Added Old leftovers: finds what apps left behind when you removed them before you had Buckoff
+- Added a crosshair: drag it onto a window to find and uninstall its app
+
 ## 1.4.1 (31 December 2026)
 
 - Fixed updating from inside Buckoff, which failed with "being used by another process"

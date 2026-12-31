@@ -7,8 +7,64 @@ namespace Buckoff;
 /// Run with: dotnet run -- --check
 static class SelfCheck
 {
+    static void NewLists()
+    {
+        // Startup: the same marks Task Manager writes.
+        Equal(true, Startup.IsOn(null));
+        Equal(true, Startup.IsOn([2, 0, 0]));
+        Equal(true, Startup.IsOn([6]));
+        Equal(false, Startup.IsOn([3, 0, 0]));
+        Equal(false, Startup.IsOn([7]));
+        Equal(12, Startup.StateOf(true, DateTime.Now).Length);
+        Equal(12, Startup.StateOf(false, DateTime.Now).Length);
+        Equal(false, Startup.IsOn(Startup.StateOf(false, DateTime.Now)));
+
+        Equal(@"C:\a b\x.exe", Leftovers.ProgramIn(@"""C:\a b\x.exe"" -tray"));
+        Equal(@"C:\a b\x.exe", Leftovers.ProgramIn(@"C:\a b\x.exe /s C:\y.exe"));
+        Equal(@"C:\a\x.sys", Leftovers.ProgramIn(@"\??\C:\a\x.sys"));
+        Equal(null, Leftovers.ProgramIn("x.exe /s"));
+        Equal(null, Leftovers.ProgramIn(@"C:\a\..\b\x.exe"));
+
+        // An app is only gone when its whole folder is.
+        const string pf = @"C:\Program Files", x86 = @"C:\Program Files (x86)";
+        string? Gone(string program, params string[] there) => Leftovers.GoneApp(program, [pf, x86], there.Contains, f => f is pf or x86 || there.Contains(f)) is { } a ? $"{a.Name}|{a.Publisher}|{a.InstallLocation}" : null;
+        Equal(@"Foo||C:\Program Files\Foo", Gone(pf + @"\Foo\bin\foo.exe"));
+        Equal(@"Foo Bar|Foo|C:\Program Files\Foo\Bar", Gone(pf + @"\Foo\Bar\bar.exe", pf + @"\Foo"));
+        Equal(null, Gone(pf + @"\Foo\foo.exe", pf + @"\Foo"));
+        Equal(null, Gone(pf + @"\Foo\foo.exe", x86 + @"\Foo\foo.exe"));
+        Equal(null, Gone(pf + @"\Common Files\Foo\foo.exe"));
+        Equal(null, Gone(pf + @"\WindowsApps\Foo\foo.exe"));
+        Equal(null, Gone(pf + @"\foo.exe"));
+        Equal(null, Gone(@"D:\Foo\foo.exe"));
+
+        InstalledApp In(string name, string folder) => new() { Name = name, InstallLocation = folder, Hive = default, View = default, Id = name };
+        var installed = new[] { In("Steam", @"D:\Steam"), In("Game", @"D:\Steam\steamapps\common\Game"), In("Bad", @"C:\Windows") };
+        Equal("Game", Leftovers.AppOf(@"D:\Steam\steamapps\common\Game\g.exe", installed)?.Name);
+        Equal("Steam", Leftovers.AppOf(@"D:\Steam\steam.exe", installed)?.Name);
+        Equal(null, Leftovers.AppOf(@"C:\Windows\explorer.exe", installed)?.Name);
+        Equal(null, Leftovers.AppOf(@"D:\Steamy\x.exe", installed)?.Name);
+
+        var id = new string('a', 32);
+        var profile = Directory.CreateTempSubdirectory("buckoff-check-").FullName;
+        try
+        {
+            var version = Path.Combine(profile, "Extensions", id, "1.2_0");
+            Directory.CreateDirectory(Path.Combine(version, "_locales", "en"));
+            Directory.CreateDirectory(Path.Combine(profile, "Extensions", "Temp"));
+            File.WriteAllText(Path.Combine(version, "manifest.json"), """{"name":"__MSG_AppName__","description":"Plain","version":"1.2","default_locale":"en"}""");
+            File.WriteAllText(Path.Combine(version, "_locales", "en", "messages.json"), """{"appname":{"message":"Real name"}}""");
+            var one = Extensions.InChromium(profile, "Chrome", "x", "chrome", []).Single();
+            Equal(("Real name", "Plain", "1.2", $"chrome://extensions/?id={id}", true), (one.Name, one.About, one.Version, one.Page, one.MustPaste));
+        }
+        finally { Directory.Delete(profile, true); }
+        var fox = Extensions.InFirefox("""{"addons":[{"id":"a","location":"app-profile","version":"1","defaultLocale":{"name":"Mine"}},{"id":"b","location":"app-builtin"},{"id":"c","location":"app-profile","hidden":true}]}""", "Firefox", "x", "p").Single();
+        Equal(("Mine", false), (fox.Name, fox.MustPaste));
+        Equal(0, Extensions.InFirefox("not json", "Firefox", "x", "p").Count());
+    }
+
     public static void Run()
     {
+        NewLists();
         Listed(true, ("DisplayName", "A"), ("UninstallString", "x"));
         Listed(true, ("DisplayName", "A"), ("WindowsInstaller", 1));
         Listed(false, ("UninstallString", "x"));

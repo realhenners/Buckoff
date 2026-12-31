@@ -107,6 +107,97 @@ public static partial class Leftovers
             .Select(f => sizes && f.Kind == "Folder" ? f with { SizeKb = SizeOf(f.Path) } : f)];
     }
 
+    /// Apps removed before Buckoff was here: something still starts a program of theirs, but its folder is gone.
+    /// Goes only by that, because a folder nobody recognises may still be somebody's.
+    public static List<InstalledApp> Removed(List<InstalledApp> installed)
+    {
+        var inUse = installed.SelectMany(PathsOf).ToList();
+        var names = installed.SelectMany(a => (string[])[Squash(a.Name), Squash(WithoutVersion(a.Name))]).ToHashSet();
+        return [.. Programs().Select(c => ProgramIn(c)).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(p => GoneApp(p, DataRoots(), File.Exists, Directory.Exists)).OfType<InstalledApp>()
+            .DistinctBy(a => a.InstallLocation.ToLowerInvariant())
+            .Where(a => !inUse.Any(p => IsInside(p, a.InstallLocation) || a.Publisher != "" && p.Equals(Path.GetDirectoryName(a.InstallLocation), StringComparison.OrdinalIgnoreCase))
+                && !names.Contains(Squash(a.Publisher != "" ? a.Publisher : a.Name)))
+            .OrderBy(a => a.Name)];
+    }
+
+    /// What those apps left. Skips any that came back since.
+    public static List<Leftover> Old(List<InstalledApp> removed, List<InstalledApp> installed) =>
+        [.. removed.Where(a => !Directory.Exists(a.InstallLocation)).AsParallel().AsOrdered().WithDegreeOfParallelism(4)
+            .SelectMany(a => Find(a, installed).Select(f => f with { Why = $"From {a.Name}. {f.Why}" })).AsEnumerable().DistinctBy(f => f.Key)];
+
+    /// The app a missing program belonged to, going by its folder. Null if the program is there, or too little is missing to tell.
+    public static InstalledApp? GoneApp(string program, IEnumerable<string> roots, Func<string, bool> fileExists, Func<string, bool> folderExists)
+    {
+        // 32-bit programs' entries can mean "Program Files (x86)" when they say "Program Files".
+        if (fileExists(program) || fileExists(program.Replace(@"\Program Files\", @"\Program Files (x86)\", StringComparison.OrdinalIgnoreCase))) return null;
+        if (roots.Where(r => IsInside(program, r)).MaxBy(r => r.Length) is not { } root || !folderExists(root)) return null;
+        var parts = program[(root.Length + 1)..].Split('\\');
+        if (parts.Length < 2 || Shared.Contains(Squash(parts[0])) || Squash(parts[0]).StartsWith("windows")) return null;
+        var top = Path.Combine(root, parts[0]);
+        if (!folderExists(top)) return Gone(parts[0], "", top);
+        // Its publisher's folder is still there. The full name keeps a folder called "bin" from matching every other "bin".
+        return parts.Length > 2 && !folderExists(Path.Combine(top, parts[1])) ? Gone($"{parts[0]} {parts[1]}", parts[0], Path.Combine(top, parts[1])) : null;
+
+        static InstalledApp Gone(string name, string publisher, string folder) =>
+            new() { Name = name, Publisher = publisher, InstallLocation = folder, Hive = RegistryHive.CurrentUser, View = RegistryView.Default, Id = "Gone " + folder };
+    }
+
+    /// The program a command starts, without its arguments. Null unless it is a full path.
+    public static string? ProgramIn(string command)
+    {
+        var text = Environment.ExpandEnvironmentVariables(command).Trim();
+        if (text.StartsWith(@"\??\")) text = text[4..];
+        return ProgramPath().Match(text) is { Success: true } m && !m.Groups[1].Value.Contains(@"\..\") ? m.Groups[1].Value : null;
+    }
+
+    [GeneratedRegex(@"^""?([a-z]:\\[^""<>|?*]+?\.(?:exe|dll|sys|ocx|scr|com))(?=[""\s,]|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex ProgramPath();
+
+    /// Every command Windows has on record that Buckoff can clean up.
+    static List<string> Programs()
+    {
+        var found = new List<string?>();
+        foreach (var (hive, path) in new[] { (Registry.CurrentUser, "Software"), (Registry.LocalMachine, "SOFTWARE"), (Registry.LocalMachine, @"SOFTWARE\WOW6432Node") })
+        {
+            using var run = hive.OpenSubKey(path + @"\Microsoft\Windows\CurrentVersion\Run");
+            found.AddRange(run?.GetValueNames().Select(n => run.GetValue(n) as string) ?? []);
+        }
+        foreach (var (hive, path) in new[] { (Registry.CurrentUser, @"Software\Classes"), (Registry.LocalMachine, @"SOFTWARE\Classes") })
+        {
+            using var classes = hive.OpenSubKey(path);
+            if (classes is null) continue;
+            foreach (var list in new[] { "CLSID", @"WOW6432Node\CLSID" })
+                foreach (var id in SubKeys(classes, list))
+                    found.AddRange(new[] { "InprocServer32", "LocalServer32" }.Select(s => Default(classes, $@"{list}\{id}\{s}")));
+            foreach (var name in classes.GetSubKeyNames().Where(n => !IsSharedType(n)).Concat(SubKeys(classes, "Applications").Select(n => $@"Applications\{n}")))
+                found.AddRange(SubKeys(classes, $@"{name}\shell").Select(verb => Default(classes, $@"{name}\shell\{verb}\command")));
+        }
+        found.AddRange(AllServices().Select(s => s.Program));
+        found.AddRange(AllTasks().SelectMany(t => t.Programs));
+        using var rules = Registry.LocalMachine.OpenSubKey(FirewallKey);
+        found.AddRange(rules?.GetValueNames().Select(id => rules.GetValue(id) is string rule ? FirewallRule(rule)?.Program : null) ?? []);
+        found.AddRange(ShortcutTargets());
+        return [.. found.OfType<string>()];
+    }
+
+    static List<string> ShortcutTargets()
+    {
+        var found = new List<string>();
+        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+        foreach (var file in ShortcutRoots().SelectMany(root => Directory.EnumerateFiles(root, "*.lnk", Everything)))
+        {
+            try { found.Add((string)shell.CreateShortcut(file).TargetPath); }
+            catch (COMException) { } // a damaged shortcut
+        }
+        return found;
+    }
+
+    /// The installed app whose folder this program is in. A game in Steam's folder is the game, not Steam.
+    public static InstalledApp? AppOf(string program, IEnumerable<InstalledApp> installed) => installed
+        .SelectMany(a => PathsOf(a).Where(p => !IsProtected(p) && IsInside(program, p)).Select(p => (App: a, p.Length)))
+        .OrderByDescending(f => f.Length).FirstOrDefault().App;
+
     public const string ServicesKey = @"SYSTEM\CurrentControlSet\Services";
     public const string FirewallKey = ServicesKey + @"\SharedAccess\Parameters\FirewallPolicy\FirewallRules";
 
@@ -209,7 +300,10 @@ public static partial class Leftovers
     }
 
     // Drivers are left out: removing the wrong one can stop Windows from starting.
-    static IEnumerable<Leftover> Services(List<string> owned)
+    static IEnumerable<Leftover> Services(List<string> owned) =>
+        AllServices().Where(s => RunsFrom(s.Program, owned)).Select(s => new Leftover("Service", s.Name, "Runs a program from the app's folder"));
+
+    static IEnumerable<(string Name, string Program)> AllServices()
     {
         using var services = Registry.LocalMachine.OpenSubKey(ServicesKey);
         foreach (var name in services?.GetSubKeyNames() ?? [])
@@ -223,13 +317,16 @@ public static partial class Leftovers
                 program = (parameters?.GetValue("ServiceDll") ?? key.GetValue("ImagePath")) as string ?? "";
             }
             catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException) { continue; }
-            if (RunsFrom(program, owned)) yield return new("Service", name, "Runs a program from the app's folder");
+            yield return (name, program);
         }
     }
 
-    static List<Leftover> Tasks(List<string> owned)
+    static IEnumerable<Leftover> Tasks(List<string> owned) =>
+        AllTasks().Where(t => t.Programs.Count > 0 && t.Programs.All(p => RunsFrom(p, owned))).Select(t => new Leftover("Scheduled task", t.Path, "Runs a program from the app's folder"));
+
+    static List<(string Path, List<string> Programs)> AllTasks()
     {
-        var found = new List<Leftover>();
+        var found = new List<(string, List<string>)>();
         try
         {
             dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service")!)!;
@@ -242,8 +339,7 @@ public static partial class Leftovers
         void Walk(dynamic folder)
         {
             foreach (var task in folder.GetTasks(1 /* include hidden */))
-                if (TaskPrograms((string)task.Xml) is { Count: > 0 } programs && programs.All(p => RunsFrom(p, owned)))
-                    found.Add(new("Scheduled task", (string)task.Path, "Runs a program from the app's folder"));
+                found.Add(((string)task.Path, TaskPrograms((string)task.Xml)));
             foreach (var child in folder.GetFolders(0)) Walk(child);
         }
     }
@@ -309,7 +405,7 @@ public static partial class Leftovers
     static readonly HashSet<string> Shared =
     [
         "microsoft", "windows", "google", "adobe", "nvidia", "intel", "amd", "apple", "programs", "packages", "temp", "cache",
-        "commonfiles", "classes", "clients", "policies", "software", "wow6432node", "update", "updater", "setup", "installer",
+        "commonfiles", "internetexplorer", "modifiablewindowsapps", "referenceassemblies", "msbuild", "dotnet", "packagecache", "classes", "clients", "policies", "software", "wow6432node", "update", "updater", "setup", "installer",
         "uninstall", "game", "games", "driver", "drivers", "tools", "launcher", "app", "apps", "data", "desktop",
     ];
 

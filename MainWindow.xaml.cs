@@ -29,6 +29,10 @@ public partial class MainWindow : Window
     InstalledApp? forced; // being removed without its own uninstaller, so still installed
     Filter filter = Filters[0];
 
+    /// Stands in for every app that was removed before Buckoff was here, so their leftovers use the same screen.
+    static readonly InstalledApp OldApps = new() { Name = "Old apps", Hive = Microsoft.Win32.RegistryHive.CurrentUser, View = Microsoft.Win32.RegistryView.Default, Id = "Old apps" };
+    List<InstalledApp> oldApps = []; // fixed when the screen opens, because removing the evidence would hide what's left
+
     /// Several apps being uninstalled: whose leftovers are still to be looked at, and how it went.
     sealed record Batch(int Count)
     {
@@ -147,7 +151,8 @@ public partial class MainWindow : Window
         // Uninstall reloads by itself, after it has thrown the row off.
         if (running is not null) return;
         await Reload();
-        if (LeftoverList.IsVisible && !removing && leftoversOf is { } app) await ShowLeftovers(app, again: true);
+        if (ToolList.IsVisible) ShowTools();
+        if (LeftoverList.IsVisible && !removing && leftoversOf is { } app && app != OldApps) await ShowLeftovers(app, again: true);
     }
 
     int unmeasured; // apps that arrived before the whole list was in
@@ -373,16 +378,19 @@ public partial class MainWindow : Window
         }
         leftoversOf = app;
         var force = forced == app;
-        if (!again) ShowPrompt(force ? $"Looking for {app.Name}" : $"{app.Name} is uninstalled", force ? "Finding what it installed…" : "Looking for anything it left behind…", force ? "Cancel" : "Skip");
+        var old = app == OldApps;
+        if (old && !again) ShowPrompt("Looking for old leftovers", "Finding what apps you removed before Buckoff left behind…", "Cancel");
+        else if (!again) ShowPrompt(force ? $"Looking for {app.Name}" : $"{app.Name} is uninstalled", force ? "Finding what it installed…" : "Looking for anything it left behind…", force ? "Cancel" : "Skip");
         List<Leftover> found;
         try
         {
-            found = await Task.Run(() => Leftovers.Find(app, InstalledApps.Read(all: true), force: force));
+            if (old && !again) oldApps = await Task.Run(() => Leftovers.Removed(InstalledApps.Read(all: true)));
+            found = await Task.Run(() => Scan(app, force));
         }
         catch (Exception ex)
         {
             if (leftoversOf == app && !again && force) ShowError($"Can't force uninstall {app.Name}", ex.Message, "Close", ex);
-            else if (leftoversOf == app && !again) ShowError($"{app.Name} is uninstalled", $"Couldn't check for leftovers: {ex.Message}", "Close", ex);
+            else if (leftoversOf == app && !again) ShowError(old ? "Couldn't look for old leftovers" : $"{app.Name} is uninstalled", $"Couldn't check for leftovers: {ex.Message}", "Close", ex);
             return;
         }
         if (leftoversOf != app) return; // skipped, or moved on to another app
@@ -395,7 +403,7 @@ public partial class MainWindow : Window
         if (found.Count == 0)
         {
             ShowApps();
-            ShowPrompt($"{app.Name} is uninstalled", "Buckoff found nothing left behind.", "Close");
+            ShowPrompt(old ? "No old leftovers" : $"{app.Name} is uninstalled", old ? "Nothing on this PC still points to an app that's gone." : "Buckoff found nothing left behind.", "Close");
             return;
         }
         if (removing) return;
@@ -408,11 +416,13 @@ public partial class MainWindow : Window
 
         LeftoverList.Columns[1].Header = force ? "Found" : "Left behind";
         LeftoverList.ItemsSource = found;
-        LeftoverList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = BackupItems.Visibility = MenuButton.Visibility = Visibility.Collapsed;
+        Only(LeftoverList);
         if (!again) Motion.Enter(LeftoverList, from: 60);
         ShowChoice();
     }
+
+    List<Leftover> Scan(InstalledApp app, bool force) =>
+        app == OldApps ? Leftovers.Old(oldApps, InstalledApps.Read(all: true)) : Leftovers.Find(app, InstalledApps.Read(all: true), force: force);
 
     List<Leftover> Shown => (List<Leftover>?)LeftoverList.ItemsSource ?? [];
 
@@ -430,7 +440,7 @@ public partial class MainWindow : Window
         var size = Shown.Sum(f => f.SizeKb ?? 0);
         var ticked = Shown.Count(f => f.Ticked);
         var all = ticked == Shown.Count;
-        ShowPrompt((forced == app ? $"Found {Things(Shown.Count)} from {app.Name}" : $"{app.Name} left {Things(Shown.Count)} behind") + (size > 0 ? $", {InstalledApp.FormatSize(size)}" : ""),
+        ShowPrompt((forced == app ? $"Found {Things(Shown.Count)} from {app.Name}" : app == OldApps ? $"Old apps left {Things(Shown.Count)} behind" : $"{app.Name} left {Things(Shown.Count)} behind") + (size > 0 ? $", {InstalledApp.FormatSize(size)}" : ""),
             all ? "Everything is ticked, including anything that may be your saves, settings or files." : "Tick what to remove. Some of it may be your saves, settings or files.", Onward,
             ticked == 0 ? "Remove" : $"Remove {ticked}", ticked == 0 ? null : () => RemoveTicked(app),
             all ? "Untick all" : "Select all", all ? () => TickAll(false) : AskTickAll);
@@ -479,13 +489,12 @@ public partial class MainWindow : Window
             }
             var (removed, left, backup, problem) = await Task.Run(() =>
             {
-                List<Leftover> Scan() => Leftovers.Find(app, InstalledApps.Read(all: true), force: forced == app);
                 if (forced != app && InstalledApps.IsInstalled(app)) throw new InvalidOperationException($"{app.Name} is installed again, so nothing was removed.");
                 // Scan again first: only remove what is still nobody else's.
                 var wanted = chosen.Select(c => c.Key).ToHashSet();
-                var safe = Scan().Where(f => wanted.Contains(f.Key)).ToList();
+                var safe = Scan(app, forced == app).Where(f => wanted.Contains(f.Key)).ToList();
                 var result = Remover.Remove(app.Name, safe, window);
-                var after = Scan();
+                var after = Scan(app, forced == app);
                 return (safe.Where(s => after.All(a => a.Key != s.Key)).ToList(), after, result.Backup, result.Problem);
             });
             var failed = chosen.Count - removed.Count;
@@ -614,8 +623,7 @@ public partial class MainWindow : Window
         var old = backups.Where(b => b.When < DateTime.Now.AddDays(-30)).ToList();
         if (!BackupList.IsVisible) Motion.Enter(BackupList, from: 60);
         BackupList.ItemsSource = backups;
-        BackupList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = BackupItems.Visibility = MenuButton.Visibility = Visibility.Collapsed;
+        Only(BackupList);
         ShowPrompt(backups.Count == 1 ? "1 backup" : $"{backups.Count} backups",
             "Open one to see what it puts back.", Onward,
             extraText: old.Count > 0 && old.Count < backups.Count ? "Delete old" : null, onExtra: () => AskDelete(old, "Everything older than 30 days goes to the Recycle Bin."));
@@ -632,10 +640,9 @@ public partial class MainWindow : Window
             ShowError("Couldn't open this backup", ex.Message, "Back", ex);
             return;
         }
-        BackupList.Visibility = Visibility.Collapsed;
         if (!BackupItems.IsVisible) Motion.Enter(BackupItems, from: 60);
-        BackupItems.Visibility = Visibility.Visible;
-        ShowPrompt($"Restore {backup.App}'s {backup.What}?", "This is everything it puts back. Settings that changed since are overwritten. Files never are.", "Back", "Restore", () => Restore(backup),
+        Only(BackupItems);
+        ShowPrompt($"Restore {backup.Whose} {backup.What}?", "This is everything it puts back. Settings that changed since are overwritten. Files never are.", "Back", "Restore", () => Restore(backup),
             "Delete", () => AskDelete([backup], "It goes to the Recycle Bin. You won't be able to restore from here.", () => OpenBackup(backup)), back: ShowBackups);
     }
 
@@ -644,8 +651,7 @@ public partial class MainWindow : Window
         {
             var window = new WindowInteropHelper(this).Handle;
             var kept = backups.Count(b => !Remover.DeleteBackup(b, window));
-            BackupItems.Visibility = Visibility.Collapsed;
-            BackupList.Visibility = Visibility.Visible;
+            Only(BackupList);
             ShowBackups();
             if (kept > 0) ShowError("Couldn't delete everything", "Some backups are in use, or deleting them was cancelled.", Onward);
         }, back: cancel ?? ShowBackups);
@@ -654,7 +660,7 @@ public partial class MainWindow : Window
     {
         if (removing) return;
         removing = true;
-        ShowPrompt($"Restoring {backup.App}'s {backup.What}", "Windows may ask for permission.", "");
+        ShowPrompt($"Restoring {backup.Whose} {backup.What}", "Windows may ask for permission.", "");
         PromptDismiss.Visibility = Visibility.Collapsed;
         var window = new WindowInteropHelper(this).Handle;
         var problem = await Task.Run(() => Remover.Restore(backup, window));
@@ -664,7 +670,7 @@ public partial class MainWindow : Window
         else 
         {
             _ = Reload(); // its entry in the list may be back
-            ShowPrompt($"Restored {backup.App}'s {backup.What}", backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules."
+            ShowPrompt($"Restored {backup.Whose} {backup.What}", backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules."
                 : backup.Files.Count == 0 ? "If it had files, they're in the Recycle Bin." : "Everything is back where it was.", "Back to apps");
         }
     }
@@ -673,10 +679,185 @@ public partial class MainWindow : Window
     {
         leftoversOf = null;
         if (!AppsView.IsVisible) Motion.Enter(AppsView, from: -60);
-        LeftoverList.Visibility = BackupList.Visibility = BackupItems.Visibility = Visibility.Collapsed;
+        Only(AppsView);
         LeftoverList.ItemsSource = null;
-        AppsView.Visibility = SearchTab.Visibility = Visibility.Visible;
-        MenuButton.Visibility = Visibility.Visible;
+    }
+
+    /// Shows one of the lists and hides the rest. Search and the menu belong to the apps.
+    void Only(UIElement shown)
+    {
+        foreach (var list in new UIElement[] { AppsView, LeftoverList, BackupList, BackupItems, ToolList })
+            list.Visibility = list == shown ? Visibility.Visible : Visibility.Collapsed;
+        SearchTab.Visibility = MenuButton.Visibility = AppsView.Visibility;
+    }
+
+    async void OldItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy) return;
+        forced = null;
+        await ShowLeftovers(OldApps);
+    }
+
+    /// A line in the startup or extension list.
+    sealed record Tool(string Name, string About, string Where, string State, string Action, object Item)
+    {
+        public bool CanAct => Action != "";
+        public override string ToString() => $"{Name}, {State}"; // screen readers use this as the row's name
+    }
+
+    bool extensions; // which of the two lists is showing
+
+    void StartupItem_Click(object sender, RoutedEventArgs e) => OpenTools(false);
+    void ExtensionsItem_Click(object sender, RoutedEventArgs e) => OpenTools(true);
+
+    void OpenTools(bool which)
+    {
+        if (Busy) return;
+        extensions = which;
+        leftoversOf = null;
+        ToolList.ItemsSource = null;
+        foreach (var (column, header) in ToolList.Columns.Zip(which ? ["Extension", "What it says it does", "Browser", "Version"] : (string[])["Starts with Windows", "Runs", "For", "Now"])) column.Header = header;
+        if (!ToolList.IsVisible) Motion.Enter(ToolList, from: 60);
+        Only(ToolList);
+        ShowPrompt(which ? "Browser extensions" : "Startup apps", "Looking…", "Back to apps");
+        ShowTools(first: true);
+    }
+
+    async void ShowTools(bool first = false)
+    {
+        var which = extensions;
+        List<Tool> found;
+        try
+        {
+            found = await Task.Run(() => which
+                ? Extensions.Read().Select(x => new Tool(x.Name, x.About, x.Browser, x.Version, x.Program is null ? "" : "Remove", x)).ToList()
+                : Startup.Read().Select(s => new Tool(s.Name, s.Command, s.Everyone ? "Everyone" : "Just you", s.On ? "On" : "Off", s.On ? "Turn off" : "Turn on", s)).ToList());
+        }
+        catch (Exception ex)
+        {
+            if (first && ToolList.IsVisible) ShowError(which ? "Couldn't read browser extensions" : "Couldn't read startup apps", ex.Message, "Back to apps", ex);
+            return;
+        }
+        if (!ToolList.IsVisible || which != extensions) return;
+        var before = (ToolList.ItemsSource as List<Tool>)?.ToList();
+        if (before is not null && before.Select(t => (t.Name, t.About, t.Where, t.State)).SequenceEqual(found.Select(t => (t.Name, t.About, t.Where, t.State)))) return;
+        var selected = ToolList.SelectedIndex;
+        ToolList.ItemsSource = found;
+        ToolList.SelectedIndex = Math.Min(selected, found.Count - 1);
+        if (which)
+        {
+            var gone = before?.Where(b => !found.Any(f => (f.Name, f.Where) == (b.Name, b.Where))).ToList() ?? [];
+            ShowPrompt(gone.Count == 1 ? $"{gone[0].Name} is removed" : found.Count == 0 ? "No browser extensions" : found.Count == 1 ? "1 browser extension" : $"{found.Count} browser extensions",
+                found.Count == 0 ? "Buckoff looks in Chrome, Edge, Brave, Vivaldi, Opera and Firefox." : "Buckoff opens the browser's own page, and you remove it there.", "Back to apps");
+        }
+        else ShowPrompt(found.Count == 0 ? "No startup apps" : $"{found.Count(t => t.State == "On")} of {found.Count} startup {(found.Count == 1 ? "app is" : "apps are")} on",
+            "Turning one off only stops it starting by itself. You can still open it.", "Back to apps");
+    }
+
+    void Tool_Click(object sender, RoutedEventArgs e) => Act((Tool)((FrameworkElement)sender).DataContext);
+
+    void ToolList_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Enter or Key.Space) || ToolList.SelectedItem is not Tool { CanAct: true } tool) return;
+        Act(tool);
+        e.Handled = true;
+    }
+
+    async void Act(Tool tool)
+    {
+        if (removing) return;
+        try
+        {
+            if (tool.Item is Extension extension)
+            {
+                if (extension.MustPaste)
+                    ShowPrompt($"Remove {tool.Name}", $"{tool.Where} won't let other apps open this page. Buckoff copies its address: paste it into the address bar, then choose Remove.", "Back to apps",
+                        "Copy and open", () =>
+                        {
+                            if (!Copy(extension.Page)) ShowError("Couldn't copy the address", "Another program is using the clipboard. Try again.", "Back to apps");
+                            else TryOpen(extension);
+                        });
+                else ShowPrompt($"Remove {tool.Name}", $"This opens {tool.Where}'s add-ons page. Choose the three dots by it, then Remove.", "Back to apps", "Open", () => TryOpen(extension));
+                return;
+            }
+            var item = (StartupItem)tool.Item;
+            removing = true;
+            if (item.Everyone) ShowPrompt($"Turning {tool.Name} {(item.On ? "off" : "on")}", "It starts for everyone on this PC, so Windows asks for permission.", "Back to apps");
+            await Task.Run(() => Startup.Set(item, !item.On));
+            removing = false;
+            ShowTools();
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { ShowPrompt($"{tool.Name} wasn't changed", "Windows needed permission, and it was declined.", "Back to apps"); }
+        catch (Exception ex) { ShowError($"Couldn't change {tool.Name}", ex.Message, "Back to apps", ex); }
+        finally { removing = false; }
+
+        void TryOpen(Extension extension)
+        {
+            try { Extensions.Open(extension); }
+            catch (Exception ex) { ShowError($"Couldn't open {tool.Where}", ex.Message, "Back to apps", ex); }
+        }
+    }
+
+    bool aiming;
+    InstalledApp? target;
+    string? aimedAt;
+
+    void Aim_Click(object sender, RoutedEventArgs e)
+    {
+        if (!Busy) ShowPrompt("Find an app by its window", "Hold the mouse on the crosshair, drag it onto the app's window, and let go.", "Close");
+    }
+
+    void Aim_MouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (Busy) return;
+        aiming = AimButton.CaptureMouse();
+        target = null;
+        aimedAt = null;
+    }
+
+    void Aim_MouseMove(object sender, MouseEventArgs e)
+    {
+        if (!aiming) return;
+        Mouse.OverrideCursor = Cursors.Cross;
+        var program = Pointer.Program();
+        if (program == aimedAt) return;
+        aimedAt = program;
+        if (program is null || program.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+        {
+            target = null;
+            ShowPrompt("Drag onto the app's window", "If Buckoff is in the way, move or shrink it first.", "Cancel");
+            return;
+        }
+        target = Leftovers.AppOf(program, apps);
+        var windows = Leftovers.IsInside(program, Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+        ShowPrompt(target?.Name ?? (windows ? "That's part of Windows" : $"{Path.GetFileName(program)} isn't on the list"),
+            target is not null ? "Let go to choose it. Buckoff asks before it uninstalls anything." : windows ? "Try another window." : "It may not need installing, or it hides from Windows' list.", "Cancel");
+    }
+
+    void Aim_MouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (!aiming) return;
+        var (found, moved) = (target, aimedAt);
+        AimButton.ReleaseMouseCapture();
+        if (moved is not null) e.Handled = true; // a drag, not a click
+        if (found is null || !apps.Contains(found)) return;
+        if (!List.Items.Contains(found)) // hidden by the search or the filter
+        {
+            Search.Clear();
+            filter = Filters[0];
+            view!.Refresh();
+            ShowCount();
+        }
+        List.ScrollIntoView(found);
+        Activate();
+        if (found.CanUninstall) Ask(found);
+        else ShowPrompt($"{found.Name} can't be uninstalled", "Its maker switched that off.", "Close");
+    }
+
+    void Aim_LostCapture(object sender, MouseEventArgs e)
+    {
+        aiming = false;
+        Mouse.OverrideCursor = null;
     }
 
     void ShowFile_Click(object sender, RoutedEventArgs e) => ShowInExplorer(((Leftover)((FrameworkElement)sender).DataContext).Path);

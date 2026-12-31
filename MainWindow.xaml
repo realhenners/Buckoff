@@ -257,6 +257,13 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+        <Style x:Key="ToolButton" TargetType="Button" BasedOn="{StaticResource RowButton}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding CanAct}" Value="False">
+                    <Setter Property="Visibility" Value="Hidden" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
         <Style x:Key="UninstallButton" TargetType="Button" BasedOn="{StaticResource RowButton}">
             <Style.Triggers>
                 <DataTrigger Binding="{Binding CanUninstall}" Value="False">
@@ -426,10 +433,30 @@
                     <TextBlock x:Name="Summary" Text="Reading installed apps…" FontSize="16" Foreground="Black" AutomationProperties.LiveSetting="Polite" />
                 </Button>
             </StackPanel>
+            <Button x:Name="AimButton" Grid.Column="1" Width="44" Height="44" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,122,4"
+                    Visibility="{Binding Visibility, ElementName=MenuButton}" Cursor="Hand" FocusVisualStyle="{x:Null}"
+                    ToolTip="Drag onto a window to uninstall its app" AutomationProperties.Name="Find an app by its window"
+                    Click="Aim_Click" PreviewMouseLeftButtonDown="Aim_MouseDown" PreviewMouseMove="Aim_MouseMove" PreviewMouseLeftButtonUp="Aim_MouseUp" LostMouseCapture="Aim_LostCapture">
+                <Button.Template>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="Transparent">
+                            <Path x:Name="Cross" Data="M12,0 L12,9 M12,15 L12,24 M0,12 L9,12 M15,12 L24,12 M12,4 L20,12 L12,20 L4,12 Z" Stroke="Black" StrokeThickness="2.5"
+                                  Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Cross" Property="Stroke" Value="White" /></Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Cross" Property="Stroke" Value="White" /></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Button.Template>
+            </Button>
             <Button x:Name="MenuButton" Grid.Column="1" Content="Menu" Style="{StaticResource PlainButton}" Foreground="Black"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-12,3" Click="Menu_Click">
                 <Button.ContextMenu>
                     <ContextMenu x:Name="MainMenu" Style="{StaticResource Menu}" Placement="Bottom">
+                        <MenuItem Header="_Startup apps" Click="StartupItem_Click" />
+                        <MenuItem Header="B_rowser extensions" Click="ExtensionsItem_Click" />
+                        <MenuItem Header="_Old leftovers" Click="OldItem_Click" />
                         <MenuItem x:Name="BackupsItem" Header="_Backups" Click="Backups_Click" />
                         <MenuItem Header="_Export this list" Click="Export_Click" />
                         <MenuItem Header="Check for _updates" Click="Update_Click" />
@@ -649,6 +676,45 @@
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <!-- Startup apps and browser extensions take turns here; the code names the columns -->
+        <DataGrid x:Name="ToolList" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="Startup apps or browser extensions"
+                  AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                  HeadersVisibility="Column" GridLinesVisibility="None" CanUserReorderColumns="False" CanUserResizeRows="False"
+                  Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled" PreviewKeyDown="ToolList_PreviewKeyDown">
+            <DataGrid.Columns>
+                <DataGridTextColumn Width="2*" MinWidth="200" Binding="{Binding Name}" HeaderStyle="{StaticResource FirstHeader}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="Margin" Value="12,0,0,0" />
+                            <Setter Property="ToolTip" Value="{Binding Name}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Width="3*" MinWidth="200" Binding="{Binding About}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="ToolTip" Value="{Binding About}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Width="150" Binding="{Binding Where}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="ToolTip" Value="{Binding Where}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Width="110" Binding="{Binding State}" ElementStyle="{StaticResource Cell}" />
+                <DataGridTemplateColumn Width="168" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Button Content="{Binding Action}" Style="{StaticResource ToolButton}" Click="Tool_Click" />
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
             </DataGrid.Columns>
         </DataGrid>
 
