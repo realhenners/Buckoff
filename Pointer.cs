@@ -1,3 +1,4 @@
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -34,7 +35,7 @@ static class Pointer
         {
             var path = new StringBuilder(1024);
             var length = (uint)path.Capacity;
-            return QueryFullProcessImageName(handle, 0, path, ref length) ? path.ToString() : null;
+            return QueryFullProcessImageName(handle, 0, path, ref length) ? Path.GetFullPath(path.ToString()) : null; // Windows can answer with a short name like PROGRA~1
         }
         finally { CloseHandle(handle); }
     }

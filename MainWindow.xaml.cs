@@ -822,7 +822,7 @@ public partial class MainWindow : Window
         var program = Pointer.Program();
         if (program == aimedAt) return;
         aimedAt = program;
-        if (program is null || program.Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase))
+        if (program is null || program.Equals(Path.GetFullPath(Environment.ProcessPath!), StringComparison.OrdinalIgnoreCase))
         {
             target = null;
             ShowPrompt("Drag onto the app's window", "If Buckoff is in the way, move or shrink it first.", "Cancel");

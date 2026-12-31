@@ -1,5 +1,9 @@
 # Changelog
 
+## Not released yet
+
+- Fixed the crosshair not recognising an app that was started through a shortened path like `PROGRA~1`
+
 ## 1.5.0 (31 December 2026)
 
 - Added Startup apps: see what starts with Windows, and turn it on or off
