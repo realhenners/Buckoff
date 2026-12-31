@@ -31,6 +31,7 @@ public sealed record Backup(string App, DateTime When, string[][] Items, Diction
 
 public sealed record BackupLine(string Kind, string Name, string Holds)
 {
+    public PathParts Parts => PathParts.Of(Name);
     public override string ToString() => $"{Kind} {Name}";
 }
 

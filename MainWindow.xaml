@@ -350,6 +350,13 @@
         <Style x:Key="Cell" TargetType="TextBlock">
             <Setter Property="TextTrimming" Value="CharacterEllipsis" />
         </Style>
+        <!-- Shortens the start of a path, because the end says what it is -->
+        <DataTemplate x:Key="LongName">
+            <DockPanel HorizontalAlignment="Left" VerticalAlignment="Center" Background="Transparent">
+                <TextBlock DockPanel.Dock="Right" Text="{Binding Parts.End, Mode=OneWay}" Style="{StaticResource Cell}" />
+                <TextBlock Text="{Binding Parts.Start, Mode=OneWay}" Style="{StaticResource Cell}" />
+            </DockPanel>
+        </DataTemplate>
         <Style x:Key="RightCell" TargetType="TextBlock" BasedOn="{StaticResource Cell}">
             <Setter Property="TextAlignment" Value="Right" />
         </Style>
@@ -598,13 +605,11 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTextColumn Header="Left behind" Width="3*" MinWidth="260" Binding="{Binding Path}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
-                            <Setter Property="ToolTip" Value="{Binding Path}" />
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
+                <DataGridTemplateColumn Header="Left behind" Width="3*" MinWidth="260" SortMemberPath="Path" ClipboardContentBinding="{Binding Path}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource LongName}" ToolTip="{Binding Path}" /></DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn Header="Type" Width="146" Binding="{Binding Kind}" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="Why it's listed" Width="2*" MinWidth="180" Binding="{Binding Why}">
                     <DataGridTextColumn.ElementStyle>
@@ -660,14 +665,11 @@
                   HeadersVisibility="Column" GridLinesVisibility="None" CanUserReorderColumns="False" CanUserResizeRows="False"
                   Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Puts back" Width="3*" MinWidth="260" Binding="{Binding Name}" HeaderStyle="{StaticResource FirstHeader}">
-                    <DataGridTextColumn.ElementStyle>
-                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
-                            <Setter Property="Margin" Value="12,0,0,0" />
-                            <Setter Property="ToolTip" Value="{Binding Name}" />
-                        </Style>
-                    </DataGridTextColumn.ElementStyle>
-                </DataGridTextColumn>
+                <DataGridTemplateColumn Header="Puts back" Width="3*" MinWidth="260" SortMemberPath="Name" ClipboardContentBinding="{Binding Name}" HeaderStyle="{StaticResource FirstHeader}">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate><ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource LongName}" Margin="12,0,0,0" ToolTip="{Binding Name}" /></DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTextColumn Header="Type" Width="140" Binding="{Binding Kind}" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="Details" Width="2*" MinWidth="180" Binding="{Binding Holds}">
                     <DataGridTextColumn.ElementStyle>

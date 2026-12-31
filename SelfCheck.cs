@@ -9,6 +9,9 @@ static class SelfCheck
 {
     static void NewLists()
     {
+        Equal(new PathParts(@"HKLM\A\Run", @"\my app"), PathParts.Of(@"HKLM\A\Run\my app"));
+        Equal(new PathParts("", "A rule (TCP in)"), PathParts.Of("A rule (TCP in)"));
+
         // Startup: the same marks Task Manager writes.
         Equal(true, Startup.IsOn(null));
         Equal(true, Startup.IsOn([2, 0, 0]));

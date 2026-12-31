@@ -23,7 +23,14 @@ public sealed record Leftover(string Kind, string Path, string Why, long? SizeKb
     public bool OnDisk => Kind is "Folder" or "Shortcut";
     public bool IsKey => Kind is "Registry key" or "COM entry" or "File association";
     public string SizeText => InstalledApp.FormatSize(SizeKb);
+    public PathParts Parts => PathParts.Of(Path);
     public override string ToString() => $"{Kind} {Path}";
+}
+
+/// A path split before its last name, so a narrow column can shorten the start and still show the end.
+public sealed record PathParts(string Start, string End)
+{
+    public static PathParts Of(string path) => path.LastIndexOf('\\') is > 0 and var at ? new(path[..at], path[at..]) : new("", path);
 }
 
 /// Finds what an uninstalled app left behind. Only looks; never changes anything.
