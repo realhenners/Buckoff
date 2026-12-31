@@ -80,4 +80,4 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 
 ## Licence
 
-No licence has been chosen yet, so all rights are reserved for now.
+Copyright (C) 2026 realhenners. Buckoff is free software under the [GNU General Public License, version 3](LICENSE). You can use, share and change it, but if you distribute it or a modified version, you must provide the source under the same licence. It comes with no warranty.
