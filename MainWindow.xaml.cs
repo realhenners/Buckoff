@@ -23,7 +23,29 @@ public partial class MainWindow : Window
     InstalledApp? unfinished; // its uninstaller may still be open after we stopped waiting
     InstalledApp? leftoversOf;
     CancellationTokenSource? running;
-    bool reloading;
+    bool reloading, measuring;
+    bool choosing; // the prompt is about the apps selected in the list
+    Batch? batch;
+    Filter filter = Filters[0];
+
+    /// Several apps being uninstalled: whose leftovers are still to be looked at, and how it went.
+    sealed record Batch(int Count)
+    {
+        public Queue<InstalledApp> Review { get; } = [];
+        public List<string> Failed { get; } = [];
+    }
+
+    sealed record Filter(string Name, Func<InstalledApp, bool> Shows);
+    static readonly Filter[] Filters =
+    [
+        new("All apps", _ => true),
+        new("Desktop apps", a => a.Package is null),
+        new("Microsoft Store apps", a => a.Package is not null),
+        new("Games", a => a.IsGame),
+        new("1 GB or bigger", a => a.Kb >= 1024 * 1024),
+        new("Installed in the last 30 days", a => a.Installed > DateTime.Now.AddDays(-31)),
+        new("Files already gone", a => a.Broken),
+    ];
 
     readonly Settings settings = Settings.Load();
 
@@ -66,6 +88,12 @@ public partial class MainWindow : Window
         view.SortDescriptions.Add(new(sorted.SortMemberPath, direction));
         List.ItemsSource = view;
         sorted.SortDirection = direction;
+        foreach (var choice in Filters)
+        {
+            var item = new MenuItem { Header = choice.Name };
+            item.Click += (_, _) => { filter = choice; view.Refresh(); ShowCount(); };
+            FilterMenu.Items.Add(item);
+        }
         await Reload(store: false); // Store apps take a moment longer
         await Reload();
     }
@@ -77,6 +105,24 @@ public partial class MainWindow : Window
         if (running is not null) return;
         await Reload();
         if (LeftoverList.IsVisible && !removing && leftoversOf is { } app) await ShowLeftovers(app, again: true);
+    }
+
+    int unmeasured; // apps that arrived before the whole list was in
+
+    async void Measure()
+    {
+        if (measuring) return;
+        measuring = true;
+        unmeasured = 0;
+        var all = apps.ToList();
+        await Task.Factory.StartNew(() => Sizes.Fill(all), TaskCreationOptions.LongRunning);
+        measuring = false;
+        // Sorting and filtering don't notice sizes by themselves. Leave the list alone while it is in use.
+        if (running is null && batch is null && List.SelectedItems.Count == 0 && (filter != Filters[0] || List.Columns.Any(c => c.SortDirection is not null && c.SortMemberPath == nameof(InstalledApp.Kb))))
+        {
+            view!.Refresh();
+            ShowCount();
+        }
     }
 
     async Task Reload(bool store = true)
@@ -98,6 +144,8 @@ public partial class MainWindow : Window
                 foreach (var app in added)
                     if (app.IconSource is not null) app.Icon = InstalledApps.LoadIcon(app.IconSource);
             });
+            if (store && added.Count + unmeasured > 0) Measure();
+            else unmeasured += added.Count;
         }
         catch (Exception ex)
         {
@@ -106,7 +154,7 @@ public partial class MainWindow : Window
         }
         finally { reloading = false; }
 
-        if (unfinished is { } late && running is null && !apps.Any(a => a.Stamp == late.Stamp) && !InstalledApps.IsInstalled(late))
+        if (unfinished is { } late && running is null && batch is null && !apps.Any(a => a.Stamp == late.Stamp) && !InstalledApps.IsInstalled(late))
         {
             unfinished = null;
             await ShowLeftovers(late);
@@ -115,37 +163,119 @@ public partial class MainWindow : Window
 
     void RowUninstall_Click(object sender, RoutedEventArgs e) => Ask((InstalledApp)((FrameworkElement)sender).DataContext);
 
+    bool Busy => running is not null || removing || batch is not null;
+
     void Ask(InstalledApp app)
     {
-        if (running is not null || removing || !app.CanUninstall) return;
+        if (Busy || !app.CanUninstall) return;
         leftoversOf = null;
         List.SelectedItem = app;
-        ShowPrompt($"Uninstall {app.Name}?", app.Package is null
-            ? "This opens the app's own uninstaller."
-            : "Windows also deletes what the app has saved on this PC, like notes and sign-ins. That can't be undone.", "Keep it", "Uninstall", () => Uninstall(app));
+        if (app.Broken)
+            ShowPrompt($"Clear {app.Name} from the list?", "Its files are already gone, so there's nothing to uninstall. The entry is backed up first.", "Keep it", "Clear entry", () => Uninstall(app));
+        else
+            ShowPrompt($"Uninstall {app.Name}?", app.Package is not null
+                ? "Windows also deletes what the app has saved on this PC, like notes and sign-ins. That can't be undone."
+                : app.CanQuiet ? "This opens the app's own uninstaller. Quietly skips its questions, so it decides what to keep." : "This opens the app's own uninstaller.",
+                "Keep it", "Uninstall", () => Uninstall(app), app.CanQuiet ? "Quietly" : null, () => Uninstall(app, quiet: true));
         PromptDismiss.Focus();
     }
 
+    void List_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (Busy || !List.IsVisible) return;
+        var count = List.SelectedItems.Count;
+        if (count > 1)
+        {
+            ShowPrompt($"{count} apps selected", "Buckoff uninstalls them one at a time, then shows what they left behind.", "Clear", $"Uninstall {count}", AskAll, back: List.UnselectAll);
+            choosing = true;
+        }
+        else if (choosing)
+        {
+            choosing = false;
+            back = go = null;
+            Motion.Slide(Prompt, 84, open: false);
+        }
+    }
+
+    void AskAll()
+    {
+        // In the order they are listed, not the order they were clicked.
+        var chosen = List.Items.Cast<InstalledApp>().Where(a => List.SelectedItems.Contains(a) && a.CanUninstall).ToList();
+        if (Busy || chosen.Count == 0) return;
+        if (chosen.Count == 1) { Ask(chosen[0]); return; }
+        var store = chosen.Count(a => a.Package is not null);
+        ShowPrompt($"Uninstall these {chosen.Count} apps?", string.Join(", ", chosen.Select(a => a.Name))
+            + (store > 0 ? ". What Store apps saved on this PC is deleted for good." : "") , "Keep them", $"Uninstall {chosen.Count}", () => UninstallAll(chosen, quiet: false),
+            chosen.Any(a => a.CanQuiet) ? "Quietly" : null, () => UninstallAll(chosen, quiet: true), back: List.UnselectAll);
+        PromptDismiss.Focus();
+    }
+
+    async void UninstallAll(List<InstalledApp> chosen, bool quiet)
+    {
+        if (Busy) return;
+        var all = batch = new Batch(chosen.Count);
+        foreach (var (i, app) in chosen.Index())
+        {
+            if (await RunOne(app, quiet && app.CanQuiet, $" ({i + 1} of {chosen.Count})") is not { } gone)
+            {
+                all.Failed.AddRange(chosen.Skip(i).Select(a => a.Name)); // stopped by the user
+                break;
+            }
+            if (!gone) all.Failed.Add(app.Name);
+            else if (app.Package is null) all.Review.Enqueue(app);
+        }
+        NextInBatch();
+    }
+
+    /// Goes through the leftovers of each app in turn, then says how it went.
+    async void NextInBatch()
+    {
+        if (batch is not { } all) return;
+        if (all.Review.TryDequeue(out var app))
+        {
+            await ShowLeftovers(app);
+            return;
+        }
+        batch = null;
+        ShowApps();
+        ShowPrompt($"Uninstalled {all.Count - all.Failed.Count} of {all.Count} apps", all.Failed.Count == 0 ? "All done." : $"Still installed: {string.Join(", ", all.Failed)}", "Close");
+    }
+
+    /// What closing a leftovers prompt leads to.
+    string Onward => batch is { Review.Count: > 0 } ? "Next app" : batch is not null ? "Finish" : "Back to apps";
+
     void Go_Click(object sender, RoutedEventArgs e) => go?.Invoke();
 
-    async void Uninstall(InstalledApp app)
+    async void Uninstall(InstalledApp app, bool quiet = false)
+    {
+        if (!Busy && await RunOne(app, quiet) is true) await ShowLeftovers(app);
+    }
+
+    /// True once the app is gone, false if it is still installed, and null if the user stopped waiting.
+    async Task<bool?> RunOne(InstalledApp app, bool quiet, string step = "")
     {
         unfinished = null;
-        var gone = false;
+        bool? gone = false;
         using var stop = running = new CancellationTokenSource();
         List.Tag = "busy";
         Motion.Buck(Mascot, keepGoing: true);
-        ShowPrompt($"Uninstalling {app.Name}", app.Package is null ? "Finish the steps in its uninstaller." : "Windows is removing it.", "Stop waiting");
+        ShowPrompt((app.Broken ? $"Clearing {app.Name}" : $"Uninstalling {app.Name}") + step, app.Broken ? "Windows may ask for permission."
+            : app.Package is not null ? "Windows is removing it." : quiet ? "This can take a minute. Windows may ask for permission." : "Finish the steps in its uninstaller.", "Stop waiting");
         try
         {
-            gone = await Uninstaller.Run(app, stop.Token);
-            if (!gone)
+            if (app.Broken)
+            {
+                if (await Task.Run(() => Remover.ClearEntry(app)) is { } problem) throw new IOException(problem);
+                gone = !InstalledApps.IsInstalled(app);
+            }
+            else gone = await Uninstaller.Run(app, quiet, stop.Token);
+            if (gone is false)
             {
                 unfinished = app;
                 ShowPrompt($"{app.Name} is still installed", "Its uninstaller closed without removing it. If a window is still open, finish there and come back.", "Close");
             }
         }
-        catch (OperationCanceledException) { unfinished = app; }
+        catch (OperationCanceledException) { unfinished = app; gone = null; }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) // admin prompt declined
         {
             ShowPrompt($"{app.Name} is still installed", "Windows needed permission to run its uninstaller, and it was declined.", "Close");
@@ -154,19 +284,19 @@ public partial class MainWindow : Window
         finally
         {
             running = null;
-            if (!gone) List.Tag = null;
+            if (gone is not true) List.Tag = null;
             Motion.Rest(Mascot);
         }
-        if (gone)
+        if (gone is true)
         {
             Motion.Buck(Mascot);
             var putBack = await Motion.ThrowOff(List, [app]);
             await Reload();
             putBack();
             List.Tag = null;
-            await ShowLeftovers(app);
         }
         else await Reload();
+        return gone;
     }
 
     /// Shows what the app left behind, with nothing ticked.
@@ -191,6 +321,11 @@ public partial class MainWindow : Window
         }
         if (leftoversOf != app) return; // skipped, or moved on to another app
 
+        if (found.Count == 0 && batch is not null)
+        {
+            NextInBatch();
+            return;
+        }
         if (found.Count == 0)
         {
             ShowApps();
@@ -207,7 +342,7 @@ public partial class MainWindow : Window
 
         LeftoverList.ItemsSource = found;
         LeftoverList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = MenuButton.Visibility = Visibility.Collapsed;
+        AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = BackupItems.Visibility = MenuButton.Visibility = Visibility.Collapsed;
         if (!again) Motion.Enter(LeftoverList, from: 60);
         ShowChoice();
     }
@@ -229,7 +364,7 @@ public partial class MainWindow : Window
         var ticked = Shown.Count(f => f.Ticked);
         var all = ticked == Shown.Count;
         ShowPrompt($"{app.Name} left {Things(Shown.Count)} behind" + (size > 0 ? $", {InstalledApp.FormatSize(size)}" : ""),
-            all ? "Everything is ticked, including anything that may be your saves, settings or files." : "Tick what to remove. Some of it may be your saves, settings or files.", "Back to apps",
+            all ? "Everything is ticked, including anything that may be your saves, settings or files." : "Tick what to remove. Some of it may be your saves, settings or files.", Onward,
             ticked == 0 ? "Remove" : $"Remove {ticked}", ticked == 0 ? null : () => RemoveTicked(app),
             all ? "Untick all" : "Select all", all ? () => TickAll(false) : AskTickAll);
     }
@@ -300,11 +435,11 @@ public partial class MainWindow : Window
             if (removed.Any(r => r.OnDisk)) where.Add("Files went to the Recycle Bin.");
             if (backup is not null) where.Add("Settings were backed up first.");
             ShowPrompt(failed == 0 ? $"Removed {Things(chosen.Count)}" : $"Removed {removed.Count} of {Things(chosen.Count)}",
-                string.Join(" ", where), left.Count == 0 ? "Close" : "Back to apps",
+                string.Join(" ", where), left.Count == 0 && batch is null ? "Close" : Onward,
                 backup is null ? null : "Backups", backup is null ? null : ShowBackups,
                 failed == 0 ? null : "Copy details", () => CopyDetails(string.Join("\r\n", chosen.Where(c => !goneKeys.Contains(c.Key)).Select(c => $"Not removed: {c}"))));
         }
-        catch (Exception ex) { ShowError("Couldn't finish removing", ex.Message, "Back to apps", ex); }
+        catch (Exception ex) { ShowError("Couldn't finish removing", ex.Message, Onward, ex); }
         finally
         {
             removing = false;
@@ -319,7 +454,7 @@ public partial class MainWindow : Window
 
     void Menu_Click(object sender, RoutedEventArgs e)
     {
-        if (running is not null || removing) return;
+        if (Busy) return;
         BackupsItem.IsEnabled = Remover.Backups().Count > 0;
         MainMenu.PlacementTarget = MenuButton;
         MainMenu.IsOpen = true;
@@ -333,6 +468,13 @@ public partial class MainWindow : Window
     static string Version => typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
 
     static void Open(string target) => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+
+    void Filter_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy || !AppsView.IsVisible) return;
+        FilterMenu.PlacementTarget = FilterButton;
+        FilterMenu.IsOpen = true;
+    }
 
     void Export_Click(object sender, RoutedEventArgs e)
     {
@@ -351,17 +493,36 @@ public partial class MainWindow : Window
     {
         // The mouse has to be on a row; the keyboard's menu key (no position) uses the selected one.
         var onRow = e.CursorLeft < 0 || e.OriginalSource is DependencyObject o && ItemsControl.ContainerFromElement(List, o) is DataGridRow;
+        // Right-clicking one of several selected apps is about all of them.
+        var many = List.SelectedItems.Count > 1;
         if (!onRow || List.SelectedItem is not InstalledApp app)
         {
             e.Handled = true;
             return;
         }
-        UninstallItem.IsEnabled = app.CanUninstall && running is null && !removing;
-        FolderItem.IsEnabled = Leftovers.HomeOf(app) is not null;
+        UninstallItem.IsEnabled = app.CanUninstall && !Busy;
+        UninstallItem.Header = many ? $"_Uninstall {List.SelectedItems.Count} apps" : app.Broken ? "_Clear entry" : "_Uninstall";
+        ModifyItem.IsEnabled = !many && !Busy && app.ModifyCommand != "" && !app.Broken;
+        RepairItem.IsEnabled = !many && !Busy && app.RepairCommand != "";
+        FolderItem.IsEnabled = !many && Leftovers.HomeOf(app) is not null;
     }
 
     InstalledApp Chosen => (InstalledApp)List.SelectedItem;
-    void UninstallItem_Click(object sender, RoutedEventArgs e) => Ask(Chosen);
+    void UninstallItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (List.SelectedItems.Count > 1) AskAll();
+        else Ask(Chosen);
+    }
+    void ModifyItem_Click(object sender, RoutedEventArgs e) => Change(Chosen, Chosen.ModifyCommand);
+    void RepairItem_Click(object sender, RoutedEventArgs e) => Change(Chosen, Chosen.RepairCommand);
+
+    void Change(InstalledApp app, string command)
+    {
+        try { Uninstaller.Change(command); }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { } // admin prompt declined
+        catch (Exception ex) { ShowError($"Couldn't change {app.Name}", ex.Message, "Close", ex); }
+    }
+
     void CopyItem_Click(object sender, RoutedEventArgs e) => Copy(Chosen.Name);
     void WebItem_Click(object sender, RoutedEventArgs e) => Open("https://duckduckgo.com/?q=" + Uri.EscapeDataString($"{Chosen.Name} {Chosen.Publisher}".Trim()));
     void FolderItem_Click(object sender, RoutedEventArgs e)
@@ -374,22 +535,50 @@ public partial class MainWindow : Window
     {
         leftoversOf = null;
         var backups = Remover.Backups();
+        if (backups.Count == 0 && BackupList.IsVisible) // the last one was just deleted
+        {
+            back = null;
+            Dismiss();
+            return;
+        }
+        var old = backups.Where(b => b.When < DateTime.Now.AddDays(-30)).ToList();
         if (!BackupList.IsVisible) Motion.Enter(BackupList, from: 60);
         BackupList.ItemsSource = backups;
         BackupList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = MenuButton.Visibility = Visibility.Collapsed;
+        AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = BackupItems.Visibility = MenuButton.Visibility = Visibility.Collapsed;
         ShowPrompt(backups.Count == 1 ? "1 backup" : $"{backups.Count} backups",
-            "Restore puts settings back. Files and folders are in the Recycle Bin.", "Back to apps");
+            "Open one to see what it puts back. Files and folders are in the Recycle Bin.", Onward,
+            extraText: old.Count > 0 && old.Count < backups.Count ? "Delete old" : null, onExtra: () => AskDelete(old, "Everything older than 30 days goes to the Recycle Bin."));
     }
 
-    void RowRestore_Click(object sender, RoutedEventArgs e)
+    void RowBackup_Click(object sender, RoutedEventArgs e) => OpenBackup((Backup)((FrameworkElement)sender).DataContext);
+
+    void OpenBackup(Backup backup)
     {
         if (removing) return;
-        var backup = (Backup)((FrameworkElement)sender).DataContext;
-        BackupList.SelectedItem = backup;
-        ShowPrompt($"Restore {backup.App}'s settings?", "Any of them that changed since the backup will be overwritten.", "Cancel", "Restore", () => Restore(backup), back: ShowBackups);
-        PromptDismiss.Focus();
+        try { BackupItems.ItemsSource = Remover.Contents(backup); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            ShowError("Couldn't open this backup", ex.Message, "Back", ex);
+            return;
+        }
+        BackupList.Visibility = Visibility.Collapsed;
+        if (!BackupItems.IsVisible) Motion.Enter(BackupItems, from: 60);
+        BackupItems.Visibility = Visibility.Visible;
+        ShowPrompt($"Restore {backup.App}'s settings?", "This is everything it puts back. Any of it that changed since the backup will be overwritten.", "Back", "Restore", () => Restore(backup),
+            "Delete", () => AskDelete([backup], "It goes to the Recycle Bin. You won't be able to restore these settings from here.", () => OpenBackup(backup)), back: ShowBackups);
     }
+
+    void AskDelete(List<Backup> backups, string text, Action? cancel = null) =>
+        ShowPrompt(backups.Count == 1 ? $"Delete the backup of {backups[0].App}?" : $"Delete {backups.Count} backups?", text, "Keep", "Delete", () =>
+        {
+            var window = new WindowInteropHelper(this).Handle;
+            var kept = backups.Count(b => !Remover.DeleteBackup(b, window));
+            BackupItems.Visibility = Visibility.Collapsed;
+            BackupList.Visibility = Visibility.Visible;
+            ShowBackups();
+            if (kept > 0) ShowError("Couldn't delete everything", "Some backups are in use, or deleting them was cancelled.", Onward);
+        }, back: cancel ?? ShowBackups);
 
     async void Restore(Backup backup)
     {
@@ -409,7 +598,7 @@ public partial class MainWindow : Window
     {
         leftoversOf = null;
         if (!AppsView.IsVisible) Motion.Enter(AppsView, from: -60);
-        LeftoverList.Visibility = BackupList.Visibility = Visibility.Collapsed;
+        LeftoverList.Visibility = BackupList.Visibility = BackupItems.Visibility = Visibility.Collapsed;
         LeftoverList.ItemsSource = null;
         AppsView.Visibility = SearchTab.Visibility = Visibility.Visible;
         MenuButton.Visibility = Visibility.Visible;
@@ -432,6 +621,7 @@ public partial class MainWindow : Window
         PromptExtra.Content = extraText;
         PromptExtra.Visibility = extraText is null ? Visibility.Collapsed : Visibility.Visible;
         (go, extra, this.back) = (onGo, onExtra, back);
+        choosing = false;
         Motion.Slide(Prompt, 84, open: true);
     }
 
@@ -463,6 +653,11 @@ public partial class MainWindow : Window
             where();
             return;
         }
+        if (batch is not null && running is null)
+        {
+            NextInBatch();
+            return;
+        }
         go = null;
         running?.Cancel();
         Motion.Slide(Prompt, 84, open: false);
@@ -473,7 +668,11 @@ public partial class MainWindow : Window
     void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control) Search.Focus();
-        else if (e.Key == Key.Delete && !Search.IsKeyboardFocused && List.IsVisible && List.SelectedItem is InstalledApp app) Ask(app);
+        else if (e.Key == Key.Delete && !Search.IsKeyboardFocused && List.IsVisible && List.SelectedItem is InstalledApp app)
+        {
+            if (List.SelectedItems.Count > 1) AskAll();
+            else Ask(app);
+        }
         else if (e.Key == Key.Escape && Prompt.IsVisible && running is null) Dismiss();
         else if (e.Key == Key.Escape && Search.Text != "") Search.Clear();
         else return;
@@ -490,8 +689,8 @@ public partial class MainWindow : Window
     {
         var app = (InstalledApp)item;
         var text = Search.Text.Trim();
-        return app.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
-            || app.Publisher.Contains(text, StringComparison.CurrentCultureIgnoreCase);
+        return filter.Shows(app) && (app.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase)
+            || app.Publisher.Contains(text, StringComparison.CurrentCultureIgnoreCase));
     }
 
     void Search_TextChanged(object sender, TextChangedEventArgs e)
@@ -506,14 +705,15 @@ public partial class MainWindow : Window
     void ShowCount()
     {
         var shown = List.Items.Count;
-        Summary.Text = shown == apps.Count ? $"{shown} {(shown == 1 ? "app" : "apps")} installed" : $"{shown} of {apps.Count} apps";
-        Message.Text = shown > 0 ? "" : apps.Count == 0 ? "No installed apps found." : $"No app or publisher matches “{Search.Text.Trim()}”.";
+        FilterButton.IsEnabled = apps.Count > 0;
+        Summary.Text = filter != Filters[0] ? $"{shown} of {apps.Count}: {filter.Name.ToLower()}" : shown == apps.Count ? $"{shown} {(shown == 1 ? "app" : "apps")} installed" : $"{shown} of {apps.Count} apps";
+        Message.Text = shown > 0 ? "" : apps.Count == 0 ? "No installed apps found." : Search.Text.Trim() == "" ? "Nothing to show here." : $"No app or publisher matches “{Search.Text.Trim()}”.";
     }
 
     // Biggest and newest first is what people want on the first click.
     void List_Sorting(object sender, DataGridSortingEventArgs e)
     {
-        if (e.Column.SortDirection is null && e.Column.SortMemberPath is nameof(InstalledApp.SizeKb) or nameof(InstalledApp.Installed))
+        if (e.Column.SortDirection is null && e.Column.SortMemberPath is nameof(InstalledApp.Kb) or nameof(InstalledApp.Installed))
             e.Column.SortDirection = ListSortDirection.Ascending; // the grid flips this to descending
     }
 

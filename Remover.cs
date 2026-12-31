@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace Buckoff;
@@ -22,10 +23,59 @@ public sealed record Backup(string App, DateTime When, string[][] Items, Diction
     static string Plural(string kind) => kind.EndsWith("ry") ? kind[..^1] + "ies" : kind + "s";
 }
 
+public sealed record BackupLine(string Kind, string Name, string Holds)
+{
+    public override string ToString() => $"{Kind} {Name}";
+}
+
 /// Removes chosen leftovers so that it can be undone: files go to the Recycle Bin,
 /// and settings are backed up before anything is touched.
-public static class Remover
+public static partial class Remover
 {
+    /// Takes an app whose files are gone off Windows' list. Returns what went wrong, if anything did.
+    public static string? ClearEntry(InstalledApp app)
+    {
+        if (!InstalledApps.Read(store: false).Any(a => a.Broken && a.Stamp == app.Stamp)) return "Its files are back, so nothing was changed.";
+        return Remove(app.Name, [new("Registry key", InstalledApps.EntryOf(app), "")], 0).Problem;
+    }
+
+    /// Everything a backup would put back: each registry key with the values it holds, and the other settings by name.
+    public static List<BackupLine> Contents(Backup backup)
+    {
+        var keys = new List<(string Key, List<string> Values)>();
+        foreach (var name in new[] { MyRegistry, AdminRegistry })
+            if (Path.Combine(backup.Folder, name) is var path && File.Exists(path)) keys.AddRange(ReadKeys(File.ReadAllText(path)));
+        var lines = new List<BackupLine>();
+        foreach (var item in backup.Items)
+        {
+            var key = item[0] switch { "Registry key" => item[1], "Service" => $@"HKLM\{Leftovers.ServicesKey}\{item[1]}", _ => null };
+            var inside = key is null ? [] : keys.Where(k => Leftovers.IsInside(k.Key, key)).ToList();
+            if (inside.Count == 0) lines.Add(new(item[0], item[1], ""));
+            foreach (var (found, values) in inside) lines.Add(new(item[0], found, string.Join(", ", values)));
+        }
+        return lines;
+    }
+
+    public static List<(string Key, List<string> Values)> ReadKeys(string reg)
+    {
+        var keys = new List<(string, List<string>)>();
+        foreach (var line in reg.Split('\n').Select(l => l.TrimEnd('\r')))
+        {
+            if (line.StartsWith('[') && line.EndsWith(']'))
+                keys.Add((line[1..^1].Replace("HKEY_CURRENT_USER\\", "HKCU\\").Replace("HKEY_LOCAL_MACHINE\\", "HKLM\\"), []));
+            else if (keys.Count > 0 && line.StartsWith("@=")) keys[^1].Item2.Add("(Default)");
+            else if (keys.Count > 0 && ValueName().Match(line) is { Success: true } m) keys[^1].Item2.Add(m.Groups[1].Value.Replace("\\\"", "\"").Replace(@"\\", @"\"));
+        }
+        return keys;
+    }
+
+    [GeneratedRegex("""^"((?:[^"\\]|\\.)*)"=""")]
+    private static partial Regex ValueName();
+
+    /// Moves a backup to the Recycle Bin.
+    public static bool DeleteBackup(Backup backup, nint window) =>
+        Path.GetDirectoryName(backup.Folder) == BackupRoot && Recycle(backup.Folder, window);
+
     public static string BackupRoot { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Buckoff", "Backups");
 

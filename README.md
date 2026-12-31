@@ -14,8 +14,10 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 
 ## What it does
 
-- **Lists your apps**, including Microsoft Store apps, with version, install date and size where Windows records it. Search by name or publisher, and sort by any column.
+- **Lists your apps**, including Microsoft Store apps, with version, install date and size. Sizes marked ~ are worked out by Buckoff, because Windows didn't record them. Search, sort by any column, or click the number of apps to filter the list.
 - **Uninstalls** using the app's own uninstaller, or Windows itself for Store apps, then checks that the app is really gone.
+- **Uninstalls several apps in a row**, quietly if they support it. Select them with Ctrl or Shift.
+- **Clears broken entries**: apps still listed after their files are gone.
 - **Finds leftovers** and tells you why each one is listed.
 - **Removes only what you tick.** Nothing is ticked for you.
 - **Restores settings** it removed, from Backups in the menu.
@@ -32,7 +34,7 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 | Services | Runs a program in the app's folder | Backups, then restart Windows |
 | Firewall rules | Applies to a program in the app's folder | Backups, then restart Windows |
 
-To restore settings, open **Menu**, then **Backups**, and click **Restore**. Restoring overwrites any of those settings that changed since. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
+To restore settings, open **Menu**, then **Backups**, open one to see everything in it, and click **Restore**. Restoring overwrites any of those settings that changed since. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
 
 ### Microsoft Store apps
 
@@ -87,6 +89,7 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `Leftovers.cs` | Finds what was left behind |
 | `StoreApps.cs` | Lists and removes Microsoft Store apps |
 | `Remover.cs` | Backs up, removes and restores what you ticked |
+| `Sizes.cs` | Works out sizes Windows doesn't record |
 | `InUse.cs` | Finds which programs have files open |
 | `Settings.cs` | Remembers the window's size and sorting |
 | `Motion.cs` | Animations |
@@ -94,7 +97,6 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 
 ## Not supported yet
 
-- Sizes for Microsoft Store apps
 - Drivers, file associations and COM entries
 - Watching an install to record what it adds
 

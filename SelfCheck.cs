@@ -35,6 +35,25 @@ static class SelfCheck
         var rundll = Path.Combine(Environment.SystemDirectory, "rundll32.exe");
         Command((rundll, "x.dll,Un"), "RunDll32 x.dll,Un", rundll);
 
+        // "Modify" must never uninstall.
+        Equal(("", ""), InstalledApps.ChangeCommands("{A}", false, "MsiExec.exe /X{A}", false, false));
+        Equal(("msiexec.exe /I{A}", "msiexec.exe /f{A}"), InstalledApps.ChangeCommands("{A}", true, "MsiExec.exe /X{A}", false, false));
+        Equal(("", ""), InstalledApps.ChangeCommands("{A}", true, "MsiExec.exe /X{A}", true, true));
+        Equal((@"C:\a\setup.exe /m", ""), InstalledApps.ChangeCommands("X", false, @"C:\a\setup.exe /m", false, false));
+        Equal("/I{A}", Uninstaller.Command("msiexec.exe /I{A}", "", _ => false, change: true).Args);
+
+        bool Broken(string uninstall, string location, string icon, params string[] folders) => Uninstaller.IsBroken(uninstall, location, icon, folders.Contains);
+        Equal(true, Broken(@"C:\Program Files\A\un.exe /S", "", "", @"C:\"));
+        Equal(true, Broken(@"""C:\A\un.exe"" /S", @"C:\A", @"C:\A\a.exe,0", @"C:\"));
+        Equal(false, Broken(@"""C:\A\un.exe""", @"C:\B", "", @"C:\", @"C:\B"));
+        Equal(false, Broken(@"""C:\A\un.exe""", "", "", @"C:\", @"C:\A"));
+        Equal(false, Broken(@"""E:\A\un.exe""", "", "", @"C:\")); // unplugged drive
+        Equal(false, Broken("un.exe", "", "", @"C:\"));
+        Equal(false, Broken("", "", "", @"C:\"));
+
+        Equal(@"HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\X", InstalledApps.EntryOf(new() { Name = "", Id = "X", Hive = Microsoft.Win32.RegistryHive.LocalMachine, View = Microsoft.Win32.RegistryView.Registry32 }));
+        Equal(@"HKCU\A:(Default),x\""y|HKLM\B:", string.Join("|", Remover.ReadKeys("Windows Registry Editor\r\n\r\n[HKEY_CURRENT_USER\\A]\r\n@=\"d\"\r\n\"x\\\\\\\"y\"=hex(2):00,\\\r\n  00\r\n\r\n[HKEY_LOCAL_MACHINE\\B]\r\n").Select(k => $"{k.Key}:{string.Join(",", k.Values)}")));
+
         InstalledApp App(string name, string publisher) => new() { Name = name, Publisher = publisher, Id = name, Hive = 0, View = 0 };
         string Match(InstalledApp app, string[] top, params InstalledApp[] others) =>
             string.Join("|", new Leftovers.NameMatch(app, [.. others]).In(top, _ => ["Firefox", "Thunderbird", "Updates"]).Select(m => m.Path));

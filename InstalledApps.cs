@@ -25,13 +25,34 @@ public sealed class InstalledApp : INotifyPropertyChanged
     public string UninstallString { get; init; } = "";
     public string InstallLocation { get; init; } = "";
     public bool CanUninstall { get; init; }
+    /// Installed by Windows Installer, whose commands are the same for every app.
+    public bool IsMsi { get; init; }
+    public string QuietString { get; init; } = "";
+    /// Commands for changing or repairing the app, empty if it doesn't offer that.
+    public string ModifyCommand { get; init; } = "";
+    public string RepairCommand { get; init; } = "";
+    public bool CanQuiet => Package is null && !Broken && (IsMsi || QuietString != "");
+    /// Still listed although its files are gone.
+    public bool Broken { get; init; }
+    public string Action => Broken ? "Clear entry" : "Uninstall";
     /// Set for Microsoft Store and other packaged apps, which Windows itself removes.
     public string? Package { get; init; }
 
     /// Changes when the app is replaced or updated.
-    public (RegistryHive, RegistryView, string, string, string, long?) Stamp => (Hive, View, Id, Name, Version, SizeKb);
+    public (RegistryHive, RegistryView, string, string, string, long?, bool) Stamp => (Hive, View, Id, Name, Version, SizeKb, Broken);
 
-    public string SizeText => FormatSize(SizeKb);
+    long? measuredKb;
+    /// Worked out by Buckoff when Windows doesn't know the size.
+    public long? MeasuredKb
+    {
+        get => measuredKb;
+        set { measuredKb = value; PropertyChanged?.Invoke(this, new(nameof(SizeText))); }
+    }
+    public long? Kb => SizeKb ?? MeasuredKb;
+    public string SizeText => (SizeKb is null && MeasuredKb is not null ? "~" : "") + FormatSize(Kb);
+    public bool IsGame => Id.StartsWith("Steam App ") || UninstallString.Contains("com.epicgames.launcher:", StringComparison.OrdinalIgnoreCase)
+        || GameFolders.Any(f => InstallLocation.Contains(f, StringComparison.OrdinalIgnoreCase));
+    static readonly string[] GameFolders = [@"\steamapps\common\", @"\Epic Games\", @"\GOG Games\", @"\GOG Galaxy\Games\", @"\Riot Games\", @"\XboxGames\"];
     public string InstalledText => Installed?.ToString("d MMM yyyy") ?? "";
     /// Buckoff's icon is the same green as the list, so its row needs a black tile behind it.
     public bool IsBuckoff => IconSource is not null && Path.GetFileName(InstalledApps.ParseIcon(IconSource).Path).Equals("Buckoff.exe", StringComparison.OrdinalIgnoreCase);
@@ -84,8 +105,15 @@ public static class InstalledApps
                     if (key is null || !(all || IsListed(n => key.GetValue(n)))) continue;
 
                     string Text(string name) => (key.GetValue(name) as string)?.Trim() ?? "";
+                    var msi = key.GetValue("WindowsInstaller") is 1 && Guid.TryParseExact(id, "B", out _);
+                    var (modify, repair) = ChangeCommands(id, msi, Text("ModifyPath"), key.GetValue("NoModify") is 1, key.GetValue("NoRepair") is 1);
                     var app = new InstalledApp
                     {
+                        IsMsi = msi,
+                        QuietString = Text("QuietUninstallString"),
+                        ModifyCommand = modify,
+                        RepairCommand = repair,
+                        Broken = !msi && Uninstaller.IsBroken(Text("UninstallString"), Text("InstallLocation"), Text("DisplayIcon"), Directory.Exists),
                         Hive = hive,
                         View = view,
                         Id = id,
@@ -109,6 +137,16 @@ public static class InstalledApps
         }
         return store ? [.. apps.Values, .. StoreApps.Read()] : [.. apps.Values];
     }
+
+    /// Many Windows Installer apps record their uninstall command as ModifyPath, so theirs is never used.
+    public static (string Modify, string Repair) ChangeCommands(string id, bool msi, string modifyPath, bool noModify, bool noRepair) => (
+        noModify ? "" : msi ? "msiexec.exe /I" + id : modifyPath.Contains("msiexec", StringComparison.OrdinalIgnoreCase) ? "" : modifyPath,
+        msi && !noRepair ? "msiexec.exe /f" + id : "");
+
+    /// Where the app's entry in Windows' list is kept.
+    public static string EntryOf(InstalledApp app) =>
+        (app.Hive == RegistryHive.CurrentUser ? @"HKCU\" : @"HKLM\")
+        + (app is { Hive: RegistryHive.LocalMachine, View: RegistryView.Registry32 } ? UninstallPath.Replace(@"SOFTWARE\", @"SOFTWARE\WOW6432Node\") : UninstallPath) + @"\" + app.Id;
 
     public static bool IsInstalled(InstalledApp app)
     {

@@ -397,8 +397,24 @@
                   VerticalAlignment="Bottom" Margin="24,0,0,-29" />
             <StackPanel Grid.Column="1" VerticalAlignment="Bottom" Margin="20,0,24,16">
                 <TextBlock Text="Buckoff" FontSize="44" FontWeight="Bold" TextOptions.TextFormattingMode="Ideal" />
-                <TextBlock x:Name="Summary" Text="Reading installed apps…" FontSize="16"
-                           AutomationProperties.LiveSetting="Polite" />
+                <Button x:Name="FilterButton" Click="Filter_Click" Cursor="Hand" HorizontalAlignment="Left" IsEnabled="False"
+                        ToolTip="Choose which apps to show" AutomationProperties.Name="Choose which apps to show">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <StackPanel Orientation="Horizontal" Background="Transparent">
+                                <ContentPresenter />
+                                <Path x:Name="Arrow" Data="M0,0 L12,0 L6,6 Z" Fill="Black" Margin="8,2,0,0" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Arrow" Property="Visibility" Value="Collapsed" /></Trigger>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Arrow" Property="Fill" Value="White" /></Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Arrow" Property="Fill" Value="White" /></Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                    <Button.ContextMenu><ContextMenu x:Name="FilterMenu" Style="{StaticResource Menu}" Placement="Bottom" /></Button.ContextMenu>
+                    <TextBlock x:Name="Summary" Text="Reading installed apps…" FontSize="16" Foreground="Black" AutomationProperties.LiveSetting="Polite" />
+                </Button>
             </StackPanel>
             <Button x:Name="MenuButton" Grid.Column="1" Content="Menu" Style="{StaticResource PlainButton}" Foreground="Black"
                     HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-12,3" Click="Menu_Click">
@@ -468,13 +484,15 @@
         <Border Grid.Row="1" Background="Black" Height="34" VerticalAlignment="Top" />
         <Grid x:Name="AppsView" Grid.Row="1">
         <DataGrid x:Name="List" AutomationProperties.Name="Installed apps"
-                  AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                  AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Extended"
                   HeadersVisibility="Column" GridLinesVisibility="None" CanUserReorderColumns="False" CanUserResizeRows="False"
                   Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled"
-                  Sorting="List_Sorting" ContextMenuOpening="List_ContextMenuOpening">
+                  Sorting="List_Sorting" SelectionChanged="List_SelectionChanged" ContextMenuOpening="List_ContextMenuOpening">
             <DataGrid.ContextMenu>
                 <ContextMenu Style="{StaticResource Menu}">
                     <MenuItem x:Name="UninstallItem" Header="_Uninstall" Click="UninstallItem_Click" />
+                    <MenuItem x:Name="ModifyItem" Header="_Modify" Click="ModifyItem_Click" />
+                    <MenuItem x:Name="RepairItem" Header="_Repair" Click="RepairItem_Click" />
                     <MenuItem x:Name="FolderItem" Header="Open install _folder" Click="FolderItem_Click" />
                     <MenuItem Header="_Search the web" Click="WebItem_Click" />
                     <MenuItem Header="_Copy name" Click="CopyItem_Click" />
@@ -510,14 +528,14 @@
                 </DataGridTemplateColumn>
                 <DataGridTextColumn Header="Publisher" Width="2*" MinWidth="120" Binding="{Binding Publisher}" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="Version" Width="130" Binding="{Binding Version}" ElementStyle="{StaticResource Cell}" />
-                <DataGridTextColumn Header="Size" Width="100" Binding="{Binding SizeText}" SortMemberPath="SizeKb"
+                <DataGridTextColumn Header="Size" Width="100" Binding="{Binding SizeText}" SortMemberPath="Kb"
                                     ElementStyle="{StaticResource RightCell}" HeaderStyle="{StaticResource RightHeader}" />
                 <DataGridTextColumn Header="Installed" Width="130" Binding="{Binding InstalledText}" SortMemberPath="Installed"
                                     ElementStyle="{StaticResource Cell}" />
                 <DataGridTemplateColumn Width="150" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Button Content="Uninstall" Style="{StaticResource UninstallButton}" Click="RowUninstall_Click" />
+                            <Button Content="{Binding Action}" Style="{StaticResource UninstallButton}" Click="RowUninstall_Click" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -590,10 +608,34 @@
                 <DataGridTemplateColumn Width="150" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Button Content="Restore" Style="{StaticResource RowButton}" Click="RowRestore_Click" />
+                            <Button Content="Open" Style="{StaticResource RowButton}" Click="RowBackup_Click" />
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <DataGrid x:Name="BackupItems" Grid.Row="1" Visibility="Collapsed" AutomationProperties.Name="What this backup holds"
+                  AutoGenerateColumns="False" IsReadOnly="True" SelectionMode="Single"
+                  HeadersVisibility="Column" GridLinesVisibility="None" CanUserReorderColumns="False" CanUserResizeRows="False"
+                  Background="Transparent" BorderThickness="0" HorizontalScrollBarVisibility="Disabled">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Puts back" Width="3*" MinWidth="260" Binding="{Binding Name}" HeaderStyle="{StaticResource FirstHeader}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="Margin" Value="12,0,0,0" />
+                            <Setter Property="ToolTip" Value="{Binding Name}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
+                <DataGridTextColumn Header="Type" Width="140" Binding="{Binding Kind}" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="Values in it" Width="2*" MinWidth="180" Binding="{Binding Holds}">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
+                            <Setter Property="ToolTip" Value="{Binding Holds}" />
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
             </DataGrid.Columns>
         </DataGrid>
 

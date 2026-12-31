@@ -58,7 +58,7 @@ public static class StoreApps
             !$_.IsFramework -and !$_.IsResourcePackage -and !$_.IsBundle -and $_.SignatureKind -ne 'System' -and !$_.EffectiveExternalPath `
             -and $_.Id.FullName -notin $fixed -and $_.Id.Name -notin $keep -and @($_.GetAppListEntries()).Count
         } | ForEach-Object {
-            , @($_.Id.FullName, $_.DisplayName, $_.PublisherDisplayName, $_.InstalledDate.ToString('yyyyMMdd'), [string]$_.Logo.LocalPath)
+            , @($_.Id.FullName, $_.DisplayName, $_.PublisherDisplayName, $_.InstalledDate.ToString('yyyyMMdd'), [string]$_.Logo.LocalPath, [string]$_.InstalledPath)
         })
         # Plain ASCII, so the console's code page can't spoil accented names.
         [regex]::Replace((ConvertTo-Json $list -Compress), '[^\x00-\x7F]', { '\u{0:x4}' -f [int]$args[0].Value[0] })
@@ -76,6 +76,7 @@ public static class StoreApps
             Version = p[0].Split('_')[1],
             Installed = InstalledApps.ParseDate(p[3]),
             IconSource = p[4],
+            InstallLocation = p.Length > 5 ? p[5] ?? "" : "",
             CanUninstall = true,
         })];
 }

@@ -229,6 +229,21 @@ public static partial class Leftovers
     /// The app's own folder, if Windows knows it and it isn't shared.
     public static string? HomeOf(InstalledApp app) => PathsOf(app).FirstOrDefault(p => !IsProtected(p) && Directory.Exists(p));
 
+    /// Apps whose size Windows doesn't record, with the folder to measure. Skips folders another app is in too.
+    public static IEnumerable<(InstalledApp App, string Folder)> SizeFolders(IReadOnlyList<InstalledApp> apps)
+    {
+        var paths = apps.Select(a => (App: a, Paths: PathsOf(a).ToList())).ToList();
+        foreach (var app in apps.Where(a => a.SizeKb is null))
+        {
+            // Not the uninstaller's folder: it is often shared, or only a small part of the app.
+            var folder = app.InstallLocation != "" ? app.InstallLocation.Trim().Trim('"')
+                : app.IconSource is null ? null : Path.GetDirectoryName(InstalledApps.ParseIcon(app.IconSource).Path);
+            if (string.IsNullOrWhiteSpace(folder) || !Path.IsPathFullyQualified(folder)) continue;
+            folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+            if (Directory.Exists(folder) && !IsProtected(folder) && !paths.Any(p => p.App != app && p.Paths.Any(o => IsInside(o, folder)))) yield return (app, folder);
+        }
+    }
+
     static IEnumerable<string> PathsOf(InstalledApp app)
     {
         var uninstaller = app.UninstallString == "" ? "" : Uninstaller.Command(app.UninstallString, app.Id, File.Exists).File;
@@ -290,7 +305,7 @@ public static partial class Leftovers
         catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException) { return []; }
     }
 
-    static long SizeOf(string folder) => new DirectoryInfo(folder).EnumerateFiles("*", Everything).Sum(f =>
+    public static long SizeOf(string folder) => new DirectoryInfo(folder).EnumerateFiles("*", Everything).Sum(f =>
     {
         try { return f.Length; }
         catch (IOException) { return 0; } // deleted while counting
