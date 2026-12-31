@@ -23,6 +23,8 @@
     <Reference Include="Microsoft.CSharp" />
     <Reference Include="System.IO.Compression" />
     <EmbeddedResource Include="$(Payload)" LogicalName="payload.zip" Condition="'$(Payload)' != ''" />
+    <Page Include="..\TitleBar.xaml" Link="TitleBar.xaml" />
+    <Compile Include="..\TitleBar.xaml.cs" Link="TitleBar.xaml.cs" />
     <Resource Include="..\app.ico" Link="app.ico" />
   </ItemGroup>
 </Project>

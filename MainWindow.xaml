@@ -1,6 +1,7 @@
 <Window x:Class="Buckoff.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Buckoff"
         Title="Buckoff" Icon="app.ico"
         Width="1180" Height="760" MinWidth="900" MinHeight="460"
         WindowStartupLocation="CenterScreen"
@@ -9,6 +10,10 @@
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
         FocusManager.FocusedElement="{Binding ElementName=Search}"
         Loaded="Window_Loaded" Activated="Window_Activated" PreviewKeyDown="Window_PreviewKeyDown">
+    <!-- The window can be dragged by everything above the search box -->
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="70" CornerRadius="0" GlassFrameThickness="0,0,0,1" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <!-- Stockyard gate paint -->
         <SolidColorBrush x:Key="Gate" Color="#45A86B" />
@@ -156,7 +161,7 @@
         <!-- Both ends cut at the angle of the ear -->
         <Style x:Key="CutButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Width" Value="150" />
+            <Setter Property="MinWidth" Value="150" />
             <Setter Property="Height" Value="46" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Background" Value="{StaticResource Fresh}" />
@@ -172,10 +177,14 @@
                                     <TranslateTransform x:Name="Arrive" />
                                 </TransformGroup>
                             </Grid.RenderTransform>
-                            <Path Data="M46,0 L150,0 L104,46 L0,46 Z" Fill="{TemplateBinding Background}" />
-                            <Path x:Name="Lit" Data="M46,0 L150,0 L104,46 L0,46 Z" Fill="White" Opacity="0" />
-                            <Border x:Name="Focus" Height="2" Width="70" Margin="0,24,0,0" Background="{TemplateBinding Foreground}" Visibility="Collapsed" />
-                            <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <!-- A slanted box, so the button can be as wide as its text needs -->
+                            <Grid Margin="23,0" RenderTransformOrigin="0.5,0.5">
+                                <Grid.RenderTransform><SkewTransform AngleX="-45" /></Grid.RenderTransform>
+                                <Border Background="{TemplateBinding Background}" />
+                                <Border x:Name="Lit" Background="White" Opacity="0" />
+                            </Grid>
+                            <Border x:Name="Focus" Height="2" Margin="46,24,46,0" Background="{TemplateBinding Foreground}" Visibility="Collapsed" />
+                            <ContentPresenter x:Name="Label" Margin="46,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsVisible" Value="True">
@@ -393,6 +402,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <!-- The logo part is 108 high and sunk 2px into the bar; the other 27 is the hidden leg -->
+            <local:TitleBar Grid.ColumnSpan="3" />
             <Path x:Name="Mascot" Data="{StaticResource Horse}" Fill="Black" Stretch="Uniform" Height="135"
                   VerticalAlignment="Bottom" Margin="24,0,0,-29" />
             <StackPanel Grid.Column="1" VerticalAlignment="Bottom" Margin="20,0,24,16">
@@ -534,7 +544,7 @@
                                     ElementStyle="{StaticResource RightCell}" HeaderStyle="{StaticResource RightHeader}" />
                 <DataGridTextColumn Header="Installed" Width="130" Binding="{Binding InstalledText}" SortMemberPath="Installed"
                                     ElementStyle="{StaticResource Cell}" />
-                <DataGridTemplateColumn Width="150" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
+                <DataGridTemplateColumn Width="168" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <Button Content="{Binding Action}" Style="{StaticResource UninstallButton}" Click="RowUninstall_Click" />
@@ -577,7 +587,7 @@
                 </DataGridTextColumn>
                 <DataGridTextColumn Header="Size" Width="90" Binding="{Binding SizeText}" SortMemberPath="SizeKb"
                                     ElementStyle="{StaticResource RightCell}" HeaderStyle="{StaticResource RightHeader}" />
-                <DataGridTemplateColumn Width="150" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
+                <DataGridTemplateColumn Width="168" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <Button Content="Show file" Style="{StaticResource ShowButton}" Click="ShowFile_Click" />
@@ -607,7 +617,7 @@
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
-                <DataGridTemplateColumn Width="150" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
+                <DataGridTemplateColumn Width="168" CanUserResize="False" CellStyle="{StaticResource ActionCell}">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <Button Content="Open" Style="{StaticResource RowButton}" Click="RowBackup_Click" />

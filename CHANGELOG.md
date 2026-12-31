@@ -16,6 +16,7 @@
 - Added a right-click menu for apps: open install folder, search the web, copy name
 - Added Select all for leftovers, which asks first
 - Added a menu with Backups, Export this list (CSV or text) and About
+- Added a title bar in Buckoff's own style, and buttons that grow to fit their text
 - Remembers the window's size and how the list was sorted
 - Fixed Buckoff's own icon and publisher in the list
 

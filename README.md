@@ -99,6 +99,7 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `Updates.cs` | Finds and downloads updates |
 | `Motion.cs` | Animations |
 | `MainWindow.xaml` | The window and its styling |
+| `TitleBar.xaml` | The window buttons, shared with the installer |
 | `installer/` | The installer and Buckoff's own uninstaller |
 | `package.ps1` | Builds everything a release needs. Kaspersky may block it, so GitHub runs it for releases |
 

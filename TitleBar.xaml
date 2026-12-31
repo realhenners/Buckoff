@@ -1,0 +1,53 @@
+<!-- The window buttons, on a tab cut like the search box. The installer uses this file too. -->
+<UserControl x:Class="Buckoff.TitleBar"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Height="34" HorizontalAlignment="Right" VerticalAlignment="Top"
+             WindowChrome.IsHitTestVisibleInChrome="True" Loaded="TitleBar_Loaded">
+    <UserControl.Resources>
+        <Style TargetType="Button">
+            <Setter Property="Width" Value="82" />
+            <Setter Property="Margin" Value="-34,0,0,0" />
+            <Setter Property="IsTabStop" Value="False" />
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Tag" Value="M34,0 L82,0 L48,34 L0,34 Z" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid>
+                            <Path x:Name="Shape" Data="{Binding Tag, RelativeSource={RelativeSource TemplatedParent}}" Fill="Transparent" />
+                            <Path x:Name="Glyph" Data="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" Stroke="{TemplateBinding Foreground}" StrokeThickness="1.5"
+                                  Width="11" Height="11" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Shape" Property="Fill" Value="#9BE3B4" />
+                                <Setter TargetName="Glyph" Property="Stroke" Value="Black" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Shape" Property="Fill" Value="White" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="False">
+                    <Setter Property="Foreground" Value="#A9B8AE" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Path Data="M34,0 L35,0 L35,34 L0,34 Z" Fill="Black" HorizontalAlignment="Left" />
+        <Border Background="Black" Margin="34,0,0,0" />
+        <StackPanel Orientation="Horizontal" Margin="34,0,0,0">
+            <Button x:Name="Minimise" Content="M0,5.5 L11,5.5" ToolTip="Minimise" AutomationProperties.Name="Minimise" Click="Minimise_Click" />
+            <Button x:Name="Maximise" Click="Maximise_Click" />
+            <!-- Runs straight down the window's edge -->
+            <Button x:Name="Close" Content="M0.5,0.5 L10.5,10.5 M10.5,0.5 L0.5,10.5" Tag="M34,0 L82,0 L82,34 L0,34 Z"
+                    ToolTip="Close" AutomationProperties.Name="Close" Click="Close_Click" />
+        </StackPanel>
+    </Grid>
+</UserControl>

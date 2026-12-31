@@ -1,14 +1,18 @@
 <Window x:Class="Buckoff.Setup.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:shared="clr-namespace:Buckoff"
         Title="Buckoff setup" Icon="app.ico" Width="680" Height="400" ResizeMode="CanMinimize"
         WindowStartupLocation="CenterScreen" Background="#45A86B" Foreground="Black"
         FontFamily="Bahnschrift, Segoe UI" FontSize="14" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="34" CornerRadius="0" GlassFrameThickness="0,0,0,1" UseAeroCaptionButtons="False" />
+    </WindowChrome.WindowChrome>
     <Window.Resources>
         <!-- The same button as Buckoff's: both ends cut at the angle of the ear -->
         <Style x:Key="CutButton" TargetType="Button">
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Width" Value="150" />
+            <Setter Property="MinWidth" Value="150" />
             <Setter Property="Height" Value="46" />
             <Setter Property="FontSize" Value="15" />
             <Setter Property="Background" Value="#9BE3B4" />
@@ -18,14 +22,16 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid>
-                            <Path x:Name="Shape" Data="M46,0 L150,0 L104,46 L0,46 Z" Fill="{TemplateBinding Background}" />
-                            <Border x:Name="Focus" Height="2" Width="70" Margin="0,24,0,0" Background="{TemplateBinding Foreground}" Visibility="Collapsed" />
-                            <ContentPresenter x:Name="Label" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                            <Border x:Name="Shape" Margin="23,0" RenderTransformOrigin="0.5,0.5" Background="{TemplateBinding Background}">
+                                <Border.RenderTransform><SkewTransform AngleX="-45" /></Border.RenderTransform>
+                            </Border>
+                            <Border x:Name="Focus" Height="2" Margin="46,24,46,0" Background="{TemplateBinding Foreground}" Visibility="Collapsed" />
+                            <ContentPresenter x:Name="Label" Margin="46,0" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Grid>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Focus" Property="Visibility" Value="Visible" /></Trigger>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Shape" Property="Fill" Value="White" />
+                                <Setter TargetName="Shape" Property="Background" Value="White" />
                                 <Setter TargetName="Label" Property="TextElement.Foreground" Value="Black" />
                                 <Setter TargetName="Focus" Property="Background" Value="Black" />
                             </Trigger>
@@ -44,6 +50,7 @@
             <!-- Same drawing as in Buckoff, with the leg running down into the bar -->
             <Path x:Name="Mascot" Fill="Black" Stretch="Uniform" Height="275" VerticalAlignment="Bottom" HorizontalAlignment="Left" Margin="32,0,0,-57"
                   Data="F0 M240.90 0.44L567.87 0.44L505.04 63.27L505.04 271.61L396.55 323.19L350.57 277.21A114.75 114.75 0 0 0 217.29 128.04L264.08 174.83L264.08 261.48L177.18 261.48L130.14 214.44A114.75 114.75 0 0 0 273.94 350.31L524.69 601.06L240.90 601.06L240.90 481.06A240.31 240.31 0 0 1 240.90 0.44ZM371.78 97.15a23.2 23.2 0 1 0 46.4 0a23.2 23.2 0 1 0 -46.4 0Z" />
+            <shared:TitleBar />
             <StackPanel VerticalAlignment="Center" Margin="330,0,24,0">
                 <TextBlock Text="Buckoff" FontSize="60" FontWeight="Bold" TextOptions.TextFormattingMode="Ideal" />
                 <TextBlock x:Name="About" FontSize="16" TextWrapping="Wrap" />

@@ -2,8 +2,8 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -67,18 +67,6 @@ public partial class MainWindow : Window
             Sort = sorted?.SortMemberPath ?? nameof(InstalledApp.Name), Descending = sorted?.SortDirection == ListSortDirection.Descending,
         }).Save();
         base.OnClosing(e);
-    }
-
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        // Title bar takes the window colour. Windows 10 ignores this.
-        var c = ((SolidColorBrush)FindResource("Gate")).Color;
-        var colorRef = c.R | c.G << 8 | c.B << 16;
-        DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, 35 /* DWMWA_CAPTION_COLOR */, ref colorRef, sizeof(int));
-        // The logo and name sit right below, and a green icon would vanish on the green title bar.
-        long hide = 3L | 3L << 32; // flags, mask: WTNCA_NODRAWCAPTION | WTNCA_NODRAWICON
-        SetWindowThemeAttribute(new WindowInteropHelper(this).Handle, 1 /* WTA_NONCLIENT */, ref hide, sizeof(long));
     }
 
     async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -771,10 +759,4 @@ public partial class MainWindow : Window
         if (e.Column.SortDirection is null && e.Column.SortMemberPath is nameof(InstalledApp.Kb) or nameof(InstalledApp.Installed))
             e.Column.SortDirection = ListSortDirection.Ascending; // the grid flips this to descending
     }
-
-    [DllImport("uxtheme.dll")]
-    static extern int SetWindowThemeAttribute(IntPtr window, int kind, ref long options, uint size);
-
-    [DllImport("dwmapi.dll")]
-    static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 }
