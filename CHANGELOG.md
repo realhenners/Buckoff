@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.1 (not released yet)
+## 1.4.1 (31 December 2026)
 
 - Fixed updating from inside Buckoff, which failed with "being used by another process"
 - If an update fails, Buckoff opens again
