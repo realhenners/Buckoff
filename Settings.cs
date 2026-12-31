@@ -3,8 +3,9 @@ using System.Text.Json;
 
 namespace Buckoff;
 
-/// What the window looked like last time.
-public sealed record Settings(double Width = 1180, double Height = 760, bool Maximized = false, string Sort = "Name", bool Descending = false)
+/// What the window looked like last time, and whether to look for updates.
+public sealed record Settings(double Width = 1180, double Height = 760, bool Maximized = false, string Sort = "Name", bool Descending = false,
+    bool? CheckUpdates = null, DateTime LastCheck = default) // null: not asked yet
 {
     static string DefaultFile => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Buckoff", "Settings.json");
 

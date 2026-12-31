@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- .NET Framework 4.8 comes with Windows, so setup is one file that needs nothing else.
+       Built with a Payload it installs Buckoff; without one it is Buckoff's uninstaller. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <UseWPF>true</UseWPF>
+    <PlatformTarget>x64</PlatformTarget>
+    <RootNamespace>Buckoff.Setup</RootNamespace>
+    <AssemblyName Condition="'$(Payload)' == ''">Uninstall</AssemblyName>
+    <AssemblyName Condition="'$(Payload)' != ''">Buckoff-Setup</AssemblyName>
+    <AssemblyTitle>Buckoff setup</AssemblyTitle>
+    <Product>Buckoff</Product>
+    <Company>Henners</Company>
+    <ApplicationIcon>..\app.ico</ApplicationIcon>
+    <ApplicationManifest Condition="'$(Configuration)' == 'Release'">app.manifest</ApplicationManifest>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+    <Reference Include="System.IO.Compression" />
+    <EmbeddedResource Include="$(Payload)" LogicalName="payload.zip" Condition="'$(Payload)' != ''" />
+    <Resource Include="..\app.ico" Link="app.ico" />
+  </ItemGroup>
+</Project>

@@ -2,6 +2,8 @@
 
 ## 1.3.0 (not released yet)
 
+- Added a proper installer, which replaces the setup script
+- Added update checks, which ask first, and signed updates from inside Buckoff
 - Uninstall several apps in a row: select them with Ctrl or Shift, then look through their leftovers one app at a time
 - Added Quietly, which skips the questions for apps that support it
 - Added Clear entry for apps still listed after their files are gone

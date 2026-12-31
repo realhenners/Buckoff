@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 11.0.x
-      - name: Build the zip and draft the release
+      - name: Build the installer and zip, and draft the release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,11 +48,6 @@ jobs:
           $version = $env:TAG.Substring(1)
           $built = ([xml](Get-Content Buckoff.csproj)).SelectSingleNode('//Version').InnerText
           if ($built -ne $version) { throw "The tag says $version but Buckoff.csproj says $built." }
-          $name = "Buckoff-$version"
-          dotnet publish -c Release -r win-x64 --self-contained true "-p:PublishDir=$PWD\out\$name\"
-          # .NET is included, so its licences have to be too.
-          $dotnet = Split-Path (Get-Command dotnet).Source
-          Copy-Item "$dotnet\LICENSE.txt" "out\$name\DOTNET-LICENSE.txt"
-          Copy-Item "$dotnet\ThirdPartyNotices.txt" "out\$name\DOTNET-ThirdPartyNotices.txt"
-          Compress-Archive "out\$name" "out\$name-win-x64.zip"
-          gh release create $env:TAG "out\$name-win-x64.zip" --draft --verify-tag --title "Buckoff $version" --generate-notes
+          .\package.ps1
+          # The updater ignores this release until update.json is added: see "Making a release" in the README.
+          gh release create $env:TAG "dist\Buckoff-Setup-$version.exe" "dist\Buckoff-$version-portable.zip" --draft --verify-tag --title "Buckoff $version" --generate-notes

@@ -1,5 +1,7 @@
 #if DEBUG
 using System.IO;
+using System.Net.Http;
+using System.Security.Cryptography;
 
 namespace Buckoff;
 
@@ -34,6 +36,8 @@ static class SelfCheck
         Command((@"C:\a b\un.exe", ""), @"C:\a b\un.exe", @"C:\a b\un.exe");
         var rundll = Path.Combine(Environment.SystemDirectory, "rundll32.exe");
         Command((rundll, "x.dll,Un"), "RunDll32 x.dll,Un", rundll);
+
+        Task.Run(UpdatesAreSafe).GetAwaiter().GetResult();
 
         // "Modify" must never uninstall.
         Equal(("", ""), InstalledApps.ChangeCommands("{A}", false, "MsiExec.exe /X{A}", false, false));
@@ -121,6 +125,55 @@ static class SelfCheck
         Equal("2 registry keys, 1 startup entry, 2 startup entries", new Backup("", default, [["Registry key", "a"], ["Registry key", "b"], ["Startup entry", "c"]], []).Contents + ", " + new Backup("", default, [["Startup entry", "a"], ["Startup entry", "b"]], []).Contents);
         Equal(0, Leftovers.Find(StoreApps.Parse(@"[[""M_1_x64__8"",""Windows Media Player"",""Microsoft Corporation"","""",""""]]")[0], []).Count);
         Equal(true, new Backup("", default, [["Registry key", "a"], ["Service", "b"]], []).NeedsRestart);
+    }
+
+    sealed class FakeWeb(Func<string, byte[]?> answer) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop) =>
+            Task.FromResult(answer(request.RequestUri!.AbsoluteUri) is { } body ? new HttpResponseMessage { Content = new ByteArrayContent(body) } : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+    }
+
+    static async Task UpdatesAreSafe()
+    {
+        using var maker = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        var key = Convert.ToBase64String(maker.ExportSubjectPublicKeyInfo());
+        var setup = new byte[300_000];
+        Updates.Update Make(string version, ECDsa signer)
+        {
+            var unsigned = new Updates.Update(version, Convert.ToHexString(SHA256.HashData(setup)).ToLowerInvariant(), "");
+            return unsigned with { Signature = Convert.ToBase64String(signer.SignData(unsigned.Signed, HashAlgorithmName.SHA256)) };
+        }
+        string Try(Updates.Update update, string with)
+        {
+            try { return Updates.Read(System.Text.Json.JsonSerializer.Serialize(update), new(1, 3, 0, 0), with)?.Version ?? "none"; }
+            catch (CryptographicException) { return "refused"; }
+        }
+        var good = Make("1.4.0", maker);
+        Equal("1.4.0", Try(good, key));
+        Equal("none", Try(Make("1.3.0", maker), key));
+        Equal("none", Try(Make("1.2.9", maker), key));
+        Equal("refused", Try(good with { Version = "1.5.0" }, key));
+        Equal("refused", Try(good with { Sha256 = new string('0', 64) }, key));
+        Equal("refused", Try(good with { Signature = "x" }, key));
+        Equal("refused", Try(Make("1.4.0/../../x", maker), key));
+        using (var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256)) Equal("refused", Try(Make("1.4.0", stranger), key));
+        Equal("refused", Try(good, ""));
+
+        const string releases = "https://github.com/realhenners/Buckoff/releases/";
+        async Task<string> Fetch(byte[] served)
+        {
+            using var web = new HttpClient(new FakeWeb(url => url == releases + "download/v1.4.0/Buckoff-Setup-1.4.0.exe" ? served
+                : url == releases + "latest/download/update.json" ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(good) : null));
+            var update = (await Updates.Check(new(1, 3, 0, 0), web, key))!;
+            var used = "";
+            try { await Updates.Download(update, _ => { }, file => used = Path.GetFileName(file) + new FileInfo(file).Length, default, web); }
+            catch (CryptographicException) { used += "refused"; }
+            return used;
+        }
+        Equal("Buckoff-Setup-1.4.0.exe300000", await Fetch(setup));
+        Equal("refused", await Fetch([.. setup, 1]));
+        using var empty = new HttpClient(new FakeWeb(_ => null));
+        Equal(null, await Updates.Check(new(1, 3, 0, 0), empty, key));
     }
 
     static void Listed(bool expected, params (string Key, object Value)[] values) =>

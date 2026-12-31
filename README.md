@@ -51,17 +51,20 @@ It would rather miss a leftover than list something that isn't one. **Do check t
 
 ## Install
 
-1. [Download the zip](https://github.com/realhenners/Buckoff/releases/latest), right-click it and choose **Extract All**.
-2. Open the extracted folder that has `setup.ps1` in it, right-click an empty area and choose **Open in Terminal**.
-3. Run this and approve the Windows prompt:
+1. [Download **Buckoff-Setup**](https://github.com/realhenners/Buckoff/releases/latest) and open it.
+2. Approve the Windows prompt and click **Install**.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
-```
+It goes in Program Files, with a Start menu shortcut. To remove Buckoff, uninstall it like any other app. Your backups are kept.
 
-This installs Buckoff to Program Files and adds a Start menu shortcut. To try it without installing, open `Buckoff.exe` in that folder. To remove Buckoff, uninstall it like any other app.
+To try it without installing, download the **portable** zip instead, extract it and open `Buckoff.exe`.
 
 Windows may warn you that the publisher is unknown, because Buckoff isn't code signed yet.
+
+### Updates
+
+Buckoff asks whether it may look for updates, and never checks before you say yes. If you do, it asks GitHub for the newest version at most once a day. Nothing about you or your apps is sent. You can also check from the menu.
+
+Every update has to be signed with a key that isn't kept on GitHub. Buckoff refuses anything that isn't, or that was changed afterwards.
 
 See the [changelog](CHANGELOG.md) for what's new.
 
@@ -70,9 +73,10 @@ See the [changelog](CHANGELOG.md) for what's new.
 You need Windows and the [.NET 11 SDK](https://dotnet.microsoft.com/download).
 
 ```powershell
-dotnet publish
-powershell -ExecutionPolicy Bypass -File dist\setup.ps1
+powershell -ExecutionPolicy Bypass -File package.ps1
 ```
+
+This puts the installer and the portable zip in `dist`.
 
 ## Development
 
@@ -91,9 +95,20 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `Remover.cs` | Backs up, removes and restores what you ticked |
 | `Sizes.cs` | Works out sizes Windows doesn't record |
 | `InUse.cs` | Finds which programs have files open |
-| `Settings.cs` | Remembers the window's size and sorting |
+| `Settings.cs` | Remembers the window's size, sorting and update choice |
+| `Updates.cs` | Finds, checks and downloads updates |
 | `Motion.cs` | Animations |
 | `MainWindow.xaml` | The window and its styling |
+| `installer/` | The installer and Buckoff's own uninstaller |
+| `package.ps1` | Builds everything a release needs |
+| `sign.ps1` | Signs a release for the updater |
+
+### Making a release
+
+1. Set the version in `Buckoff.csproj`, then push a tag such as `v1.3.0`. GitHub builds a draft release.
+2. Download its `Buckoff-Setup` file and test it.
+3. Run `sign.ps1 -Setup <that file>` on the PC that has the signing key, and add the `update.json` it makes to the draft.
+4. Publish the draft.
 
 ## Not supported yet
 
