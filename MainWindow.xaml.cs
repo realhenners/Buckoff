@@ -406,6 +406,7 @@ public partial class MainWindow : Window
             KeepTicks(shown, found);
         }
 
+        LeftoverList.Columns[1].Header = force ? "Found" : "Left behind";
         LeftoverList.ItemsSource = found;
         LeftoverList.Visibility = Visibility.Visible;
         AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = BackupItems.Visibility = MenuButton.Visibility = Visibility.Collapsed;

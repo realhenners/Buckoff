@@ -578,7 +578,7 @@
                         </Style>
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
-                <DataGridTextColumn Header="Type" Width="120" Binding="{Binding Kind}" ElementStyle="{StaticResource Cell}" />
+                <DataGridTextColumn Header="Type" Width="146" Binding="{Binding Kind}" ElementStyle="{StaticResource Cell}" />
                 <DataGridTextColumn Header="Why it's listed" Width="2*" MinWidth="180" Binding="{Binding Why}">
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
