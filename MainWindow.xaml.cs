@@ -26,6 +26,7 @@ public partial class MainWindow : Window
     bool reloading, measuring;
     bool choosing; // the prompt is about the apps selected in the list
     Batch? batch;
+    InstalledApp? forced; // being removed without its own uninstaller, so still installed
     Filter filter = Filters[0];
 
     /// Several apps being uninstalled: whose leftovers are still to be looked at, and how it went.
@@ -217,6 +218,8 @@ public partial class MainWindow : Window
         else
             ShowPrompt($"Uninstall {app.Name}?", app.Package is not null
                 ? "Windows also deletes what the app has saved on this PC, like notes and sign-ins. That can't be undone."
+                : app.Launcher == "Steam" ? "Steam will ask you to confirm."
+                : app.Launcher is not null ? "This opens Epic's launcher. In your Library, choose the three dots by the game, then Uninstall."
                 : app.CanQuiet ? "This opens the app's own uninstaller. Quietly skips its questions, so it decides what to keep." : "This opens the app's own uninstaller.",
                 "Keep it", "Uninstall", () => Uninstall(app), app.CanQuiet ? "Quietly" : null, () => Uninstall(app, quiet: true));
         PromptDismiss.Focus();
@@ -296,13 +299,14 @@ public partial class MainWindow : Window
     /// True once the app is gone, false if it is still installed, and null if the user stopped waiting.
     async Task<bool?> RunOne(InstalledApp app, bool quiet, string step = "")
     {
-        unfinished = null;
+        unfinished = forced = null;
         bool? gone = false;
         using var stop = running = new CancellationTokenSource();
         List.Tag = "busy";
         Motion.Buck(Mascot, keepGoing: true);
         ShowPrompt((app.Broken ? $"Clearing {app.Name}" : $"Uninstalling {app.Name}") + step, app.Broken ? "Windows may ask for permission."
-            : app.Package is not null ? "Windows is removing it." : quiet ? "This can take a minute. Windows may ask for permission." : "Finish the steps in its uninstaller.", "Stop waiting");
+            : app.Package is not null ? "Windows is removing it."
+            : app.Launcher is not null ? $"Finish in {app.Launcher}. If you changed your mind, click Stop waiting." : quiet ? "This can take a minute. Windows may ask for permission." : "Finish the steps in its uninstaller.", "Stop waiting");
         try
         {
             if (app.Broken)
@@ -314,13 +318,18 @@ public partial class MainWindow : Window
             if (gone is false)
             {
                 unfinished = app;
-                ShowPrompt($"{app.Name} is still installed", "Its uninstaller closed without removing it. If a window is still open, finish there and come back.", "Close");
+                ShowPrompt($"{app.Name} is still installed", "Its uninstaller closed without removing it. If a window is still open, finish there and come back.", "Close",
+                    extraText: batch is null && app.CanForce ? "Force uninstall" : null, onExtra: () => AskForce(app));
             }
         }
         catch (OperationCanceledException) { unfinished = app; gone = null; }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) // admin prompt declined
         {
             ShowPrompt($"{app.Name} is still installed", "Windows needed permission to run its uninstaller, and it was declined.", "Close");
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode is 2 or 3 && batch is null && app.CanForce) // file or folder not found
+        {
+            ShowPrompt($"{app.Name}'s uninstaller is missing", "Buckoff can look for what it installed instead.", "Close", "Force uninstall", () => AskForce(app));
         }
         catch (Exception ex) { ShowError($"Couldn't uninstall {app.Name}", ex.Message, "Close", ex); }
         finally
@@ -341,6 +350,19 @@ public partial class MainWindow : Window
         return gone;
     }
 
+    void AskForce(InstalledApp app)
+    {
+        if (Busy || !app.CanForce) return;
+        leftoversOf = null;
+        ShowPrompt($"Force uninstall {app.Name}?", "Only for when its own uninstaller doesn't work. You'll see everything first, and nothing is removed until you choose it.", "Keep it", "Show me", async () =>
+        {
+            unfinished = null;
+            forced = app;
+            await ShowLeftovers(app);
+        });
+        PromptDismiss.Focus();
+    }
+
     /// Shows what the app left behind, with nothing ticked.
     async Task ShowLeftovers(InstalledApp app, bool again = false)
     {
@@ -350,15 +372,17 @@ public partial class MainWindow : Window
             return;
         }
         leftoversOf = app;
-        if (!again) ShowPrompt($"{app.Name} is uninstalled", "Looking for anything it left behind…", "Skip");
+        var force = forced == app;
+        if (!again) ShowPrompt(force ? $"Looking for {app.Name}" : $"{app.Name} is uninstalled", force ? "Finding what it installed…" : "Looking for anything it left behind…", force ? "Cancel" : "Skip");
         List<Leftover> found;
         try
         {
-            found = await Task.Run(() => Leftovers.Find(app, InstalledApps.Read(all: true)));
+            found = await Task.Run(() => Leftovers.Find(app, InstalledApps.Read(all: true), force: force));
         }
         catch (Exception ex)
         {
-            if (leftoversOf == app && !again) ShowError($"{app.Name} is uninstalled", $"Couldn't check for leftovers: {ex.Message}", "Close", ex);
+            if (leftoversOf == app && !again && force) ShowError($"Can't force uninstall {app.Name}", ex.Message, "Close", ex);
+            else if (leftoversOf == app && !again) ShowError($"{app.Name} is uninstalled", $"Couldn't check for leftovers: {ex.Message}", "Close", ex);
             return;
         }
         if (leftoversOf != app) return; // skipped, or moved on to another app
@@ -405,7 +429,7 @@ public partial class MainWindow : Window
         var size = Shown.Sum(f => f.SizeKb ?? 0);
         var ticked = Shown.Count(f => f.Ticked);
         var all = ticked == Shown.Count;
-        ShowPrompt($"{app.Name} left {Things(Shown.Count)} behind" + (size > 0 ? $", {InstalledApp.FormatSize(size)}" : ""),
+        ShowPrompt((forced == app ? $"Found {Things(Shown.Count)} from {app.Name}" : $"{app.Name} left {Things(Shown.Count)} behind") + (size > 0 ? $", {InstalledApp.FormatSize(size)}" : ""),
             all ? "Everything is ticked, including anything that may be your saves, settings or files." : "Tick what to remove. Some of it may be your saves, settings or files.", Onward,
             ticked == 0 ? "Remove" : $"Remove {ticked}", ticked == 0 ? null : () => RemoveTicked(app),
             all ? "Untick all" : "Select all", all ? () => TickAll(false) : AskTickAll);
@@ -454,8 +478,8 @@ public partial class MainWindow : Window
             }
             var (removed, left, backup, problem) = await Task.Run(() =>
             {
-                List<Leftover> Scan() => Leftovers.Find(app, InstalledApps.Read(all: true));
-                if (InstalledApps.IsInstalled(app)) throw new InvalidOperationException($"{app.Name} is installed again, so nothing was removed.");
+                List<Leftover> Scan() => Leftovers.Find(app, InstalledApps.Read(all: true), force: forced == app);
+                if (forced != app && InstalledApps.IsInstalled(app)) throw new InvalidOperationException($"{app.Name} is installed again, so nothing was removed.");
                 // Scan again first: only remove what is still nobody else's.
                 var wanted = chosen.Select(c => c.Key).ToHashSet();
                 var safe = Scan().Where(f => wanted.Contains(f.Key)).ToList();
@@ -471,11 +495,11 @@ public partial class MainWindow : Window
             LeftoverList.ItemsSource = left;
             putBack();
             if (left.Count == 0) ShowApps();
+            if (forced == app) _ = Reload(); // the app may be off the list now
 
             var where = new List<string>();
             if (failed > 0) where.Add(problem ?? "The rest is in use, already gone or needs admin rights.");
-            if (removed.Any(r => r.OnDisk)) where.Add("Files went to the Recycle Bin.");
-            if (backup is not null) where.Add("Settings were backed up first.");
+            if (backup is not null) where.Add(removed.Any(r => r.OnDisk) ? "Files went to the Recycle Bin. You can put everything back from Backups." : "You can put it back from Backups.");
             ShowPrompt(failed == 0 ? $"Removed {Things(chosen.Count)}" : $"Removed {removed.Count} of {Things(chosen.Count)}",
                 string.Join(" ", where), left.Count == 0 && batch is null ? "Close" : Onward,
                 backup is null ? null : "Backups", backup is null ? null : ShowBackups,
@@ -547,6 +571,7 @@ public partial class MainWindow : Window
         UninstallItem.Header = many ? $"_Uninstall {List.SelectedItems.Count} apps" : app.Broken ? "_Clear entry" : "_Uninstall";
         ModifyItem.IsEnabled = !many && !Busy && app.ModifyCommand != "" && !app.Broken;
         RepairItem.IsEnabled = !many && !Busy && app.RepairCommand != "";
+        ForceItem.IsEnabled = !many && !Busy && app.CanForce;
         FolderItem.IsEnabled = !many && Leftovers.HomeOf(app) is not null;
     }
 
@@ -556,6 +581,7 @@ public partial class MainWindow : Window
         if (List.SelectedItems.Count > 1) AskAll();
         else Ask(Chosen);
     }
+    void ForceItem_Click(object sender, RoutedEventArgs e) => AskForce(Chosen);
     void ModifyItem_Click(object sender, RoutedEventArgs e) => Change(Chosen, Chosen.ModifyCommand);
     void RepairItem_Click(object sender, RoutedEventArgs e) => Change(Chosen, Chosen.RepairCommand);
 
@@ -590,7 +616,7 @@ public partial class MainWindow : Window
         BackupList.Visibility = Visibility.Visible;
         AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = BackupItems.Visibility = MenuButton.Visibility = Visibility.Collapsed;
         ShowPrompt(backups.Count == 1 ? "1 backup" : $"{backups.Count} backups",
-            "Open one to see what it puts back. Files and folders are in the Recycle Bin.", Onward,
+            "Open one to see what it puts back.", Onward,
             extraText: old.Count > 0 && old.Count < backups.Count ? "Delete old" : null, onExtra: () => AskDelete(old, "Everything older than 30 days goes to the Recycle Bin."));
     }
 
@@ -608,8 +634,8 @@ public partial class MainWindow : Window
         BackupList.Visibility = Visibility.Collapsed;
         if (!BackupItems.IsVisible) Motion.Enter(BackupItems, from: 60);
         BackupItems.Visibility = Visibility.Visible;
-        ShowPrompt($"Restore {backup.App}'s settings?", "This is everything it puts back. Any of it that changed since the backup will be overwritten.", "Back", "Restore", () => Restore(backup),
-            "Delete", () => AskDelete([backup], "It goes to the Recycle Bin. You won't be able to restore these settings from here.", () => OpenBackup(backup)), back: ShowBackups);
+        ShowPrompt($"Restore {backup.App}'s {backup.What}?", "This is everything it puts back. Settings that changed since are overwritten. Files never are.", "Back", "Restore", () => Restore(backup),
+            "Delete", () => AskDelete([backup], "It goes to the Recycle Bin. You won't be able to restore from here.", () => OpenBackup(backup)), back: ShowBackups);
     }
 
     void AskDelete(List<Backup> backups, string text, Action? cancel = null) =>
@@ -627,14 +653,19 @@ public partial class MainWindow : Window
     {
         if (removing) return;
         removing = true;
-        ShowPrompt($"Restoring {backup.App}'s settings", "Windows may ask for permission.", "");
+        ShowPrompt($"Restoring {backup.App}'s {backup.What}", "Windows may ask for permission.", "");
         PromptDismiss.Visibility = Visibility.Collapsed;
-        var problem = await Task.Run(() => Remover.Restore(backup));
+        var window = new WindowInteropHelper(this).Handle;
+        var problem = await Task.Run(() => Remover.Restore(backup, window));
         removing = false;
         if (problem is null) Motion.Rise(Mascot);
         if (problem is not null) ShowError("Couldn't restore everything", problem, "Back to apps");
-        else ShowPrompt($"Restored {backup.App}'s settings",
-            (backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules." : "Files and folders are in the Recycle Bin."), "Back to apps");
+        else 
+        {
+            _ = Reload(); // its entry in the list may be back
+            ShowPrompt($"Restored {backup.App}'s {backup.What}", backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules."
+                : backup.Files.Count == 0 ? "If it had files, they're in the Recycle Bin." : "Everything is back where it was.", "Back to apps");
+        }
     }
 
     void ShowApps()

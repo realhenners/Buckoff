@@ -17,7 +17,9 @@ public static class Updates
     /// Null when this is the newest version.
     public static async Task<Version?> Check(Version current)
     {
-        using var answer = await web.GetAsync(Releases + "latest", HttpCompletionOption.ResponseHeadersRead);
+        // Something on the way may have kept an answer from before the newest release.
+        using var question = new HttpRequestMessage(HttpMethod.Get, Releases + "latest") { Headers = { CacheControl = new() { NoCache = true } } };
+        using var answer = await web.SendAsync(question, HttpCompletionOption.ResponseHeadersRead);
         return Newer(answer.Headers.Location?.OriginalString, current);
     }
 

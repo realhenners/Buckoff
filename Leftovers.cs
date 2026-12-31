@@ -21,6 +21,7 @@ public sealed record Leftover(string Kind, string Path, string Why, long? SizeKb
 
     public (string, string) Key => (Kind, Id ?? Path);
     public bool OnDisk => Kind is "Folder" or "Shortcut";
+    public bool IsKey => Kind is "Registry key" or "COM entry" or "File association";
     public string SizeText => InstalledApp.FormatSize(SizeKb);
     public override string ToString() => $"{Kind} {Path}";
 }
@@ -29,7 +30,8 @@ public sealed record Leftover(string Kind, string Path, string Why, long? SizeKb
 /// Matches exact names and recorded paths, and skips whatever another app still uses.
 public static partial class Leftovers
 {
-    public static List<Leftover> Find(InstalledApp app, IEnumerable<InstalledApp> installed, bool sizes = true)
+    /// With `force`, the app is still installed: its entry in Windows' list is included too.
+    public static List<Leftover> Find(InstalledApp app, IEnumerable<InstalledApp> installed, bool sizes = true, bool force = false)
     {
         // Windows clears up after Store apps itself, and a name match could be a desktop version
         // or part of Windows: "Windows Media Player" is both a Store app and a Windows folder.
@@ -40,6 +42,7 @@ public static partial class Leftovers
         bool Free(string folder) => !IsProtected(folder) && !inUse.Any(p => IsInside(p, folder));
         var match = new NameMatch(app, others);
         var found = new List<Leftover>();
+        if (force && InstalledApps.IsInstalled(app)) found.Add(new("Registry key", InstalledApps.EntryOf(app), "Keeps the app on Windows' list"));
 
         void AddFolder(string path, string why)
         {
@@ -50,17 +53,27 @@ public static partial class Leftovers
         var homes = PathsOf(app).Where(Free).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         foreach (var home in homes) AddFolder(home, "Named in the app's own install record");
 
+        foreach (var folder in SteamFolders(app)) AddFolder(folder, "Steam keeps this game's extras here");
+
         foreach (var root in DataRoots())
             foreach (var (path, why) in match.In(Folders(root), name => Folders(Path.Combine(root, name))))
                 AddFolder(Path.Combine(root, path), why);
 
         // Everything below is matched by the program it runs, never by name.
-        var owned = homes.Concat(found.Select(f => f.Path)).ToList();
+        var owned = homes.Concat(found.Where(f => f.Kind == "Folder").Select(f => f.Path)).ToList();
+        if (force && HasDriver(owned)) throw new InvalidOperationException("It has a driver in its folder, and removing that by force could stop Windows from starting.");
 
         foreach (var root in ShortcutRoots())
+        {
             foreach (var file in Directory.EnumerateFiles(root, "*.lnk", Everything))
                 if (match.IsApp(Path.GetFileNameWithoutExtension(file)))
                     found.Add(new("Shortcut", file, "Named after the app"));
+            // Launchers make web-style shortcuts for their games.
+            if (app.GameLink is { } link)
+                foreach (var file in Directory.EnumerateFiles(root, "*.url", Everything))
+                    if (match.IsApp(Path.GetFileNameWithoutExtension(file)) && Opens(file, link))
+                        found.Add(new("Shortcut", file, "Starts the game"));
+        }
 
         foreach (var (hive, view, path, label) in new[]
         {
@@ -81,6 +94,7 @@ public static partial class Leftovers
                     found.Add(new("Startup entry", $@"{label}\Microsoft\Windows\CurrentVersion\Run\{name}", "Starts a program from the app's folder"));
         }
 
+        found.AddRange(Classes(owned));
         found.AddRange(Services(owned));
         found.AddRange(Tasks(owned));
         found.AddRange(FirewallRules(owned));
@@ -102,6 +116,96 @@ public static partial class Leftovers
         var program = Environment.ExpandEnvironmentVariables(command).TrimStart().TrimStart('"');
         if (program.StartsWith(@"\??\")) program = program[4..];
         return !program.Contains(@"\..\") && folders.Any(f => program.StartsWith(f + @"\", StringComparison.OrdinalIgnoreCase));
+    }
+
+    static bool Opens(string file, string link)
+    {
+        try { return File.ReadLines(file).Any(l => l.StartsWith("URL=" + link, StringComparison.OrdinalIgnoreCase)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
+
+    /// Steam keeps workshop items and shaders outside the game's folder, named after the game's number.
+    public static IEnumerable<string> SteamFolders(InstalledApp app) =>
+        SteamGame().Match(app.Id + "|" + app.InstallLocation) is { Success: true } m
+            ? [$@"{m.Groups[2].Value}\workshop\content\{m.Groups[1].Value}", $@"{m.Groups[2].Value}\shadercache\{m.Groups[1].Value}"] : [];
+
+    [GeneratedRegex(@"^Steam App (\d+)\|([a-z]:\\.*\\steamapps)\\common\\", RegexOptions.IgnoreCase)]
+    private static partial Regex SteamGame();
+
+    /// COM entries and file types whose programs are all in the app's folders.
+    static IEnumerable<Leftover> Classes(List<string> owned)
+    {
+        if (owned.Count == 0) yield break;
+        using var pc = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
+        using var everyone = pc.OpenSubKey(@"SOFTWARE\Classes");
+        bool IsOwn(RegistryKey classes, string name) => IsOwnFileType([.. SubKeys(classes, $@"{name}\shell").Select(verb => Default(classes, $@"{name}\shell\{verb}\command"))], Default(classes, $@"{name}\DefaultIcon"), owned);
+        foreach (var (hive, path, label) in new[] { (RegistryHive.CurrentUser, @"Software\Classes", @"HKCU\Software\Classes"), (RegistryHive.LocalMachine, @"SOFTWARE\Classes", @"HKLM\SOFTWARE\Classes") })
+        {
+            using var root = RegistryKey.OpenBaseKey(hive, RegistryView.Registry64);
+            using var classes = root.OpenSubKey(path);
+            if (classes is null) continue;
+            foreach (var list in new[] { "CLSID", @"WOW6432Node\CLSID" })
+                foreach (var id in SubKeys(classes, list))
+                {
+                    var servers = new[] { "InprocServer32", "LocalServer32" }.Select(s => Default(classes, $@"{list}\{id}\{s}")).OfType<string>().ToList();
+                    if (servers.Count > 0 && servers.All(s => RunsFrom(s, owned)))
+                        yield return new("COM entry", $@"{label}\{list}\{id}", Default(classes, $@"{list}\{id}") is { Length: > 0 } name ? $"Loads {name} from the app's folder" : "Loads a program from the app's folder");
+                }
+            foreach (var name in classes.GetSubKeyNames().Where(n => !IsSharedType(n)).Concat(SubKeys(classes, "Applications").Select(n => $@"Applications\{n}")))
+            {
+                // A type that is also set up for the whole PC by something else is shared, even if this user's part of it isn't.
+                if (IsOwn(classes, name) && (hive == RegistryHive.LocalMachine || !Exists(everyone, name) || IsOwn(everyone!, name)))
+                    yield return new("File association", $@"{label}\{name}", "Opens files with the app's program");
+            }
+        }
+    }
+
+    /// Right-click menus and link types that every app adds to, so no single app owns them.
+    public static bool IsSharedType(string name) => name[0] is '.' or '*' || SharedTypes.Contains(name);
+    static readonly HashSet<string> SharedTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "Directory", "Folder", "Drive", "AllFilesystemObjects", "AllProtocols", "DesktopBackground", "LibraryFolder", "SystemFileAssociations", "Unknown", "Network", "NetServer", "NetShare", "Printers",
+        "http", "https", "ftp", "mailto", "file", "tel", "webcal", "InternetShortcut", "lnkfile", "exefile", "txtfile", "htmlfile", "regfile", "batfile", "cmdfile",
+    };
+
+    static bool Exists(RegistryKey? parent, string name)
+    {
+        try
+        {
+            using var key = parent?.OpenSubKey(name);
+            return key is not null;
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException) { return true; } // can't tell, so leave it
+    }
+
+    /// An app can take over a type that belongs to Windows, like "txtfile". Those keep an icon or a command from elsewhere, and stay.
+    public static bool IsOwnFileType(List<string?> commands, string? icon, List<string> owned) =>
+        commands.Count > 0 && commands.All(c => c is not null && RunsFrom(c, owned))
+        && (string.IsNullOrWhiteSpace(icon) || icon.Trim(' ', '"') == "%1" || RunsFrom(icon, owned));
+
+    static string? Default(RegistryKey parent, string name)
+    {
+        try
+        {
+            using var key = parent.OpenSubKey(name);
+            return key?.GetValue(null) as string;
+        }
+        catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException) { return null; }
+    }
+
+    static bool HasDriver(List<string> owned)
+    {
+        using var services = Registry.LocalMachine.OpenSubKey(ServicesKey);
+        foreach (var name in services?.GetSubKeyNames() ?? [])
+        {
+            try
+            {
+                using var key = services!.OpenSubKey(name);
+                if (key?.GetValue("Type") is int type && (type & 0xB) != 0 && key.GetValue("ImagePath") is string program && RunsFrom(program, owned)) return true;
+            }
+            catch (Exception e) when (e is SecurityException or UnauthorizedAccessException or IOException) { }
+        }
+        return false;
     }
 
     // Drivers are left out: removing the wrong one can stop Windows from starting.
@@ -225,7 +329,6 @@ public static partial class Leftovers
     [GeneratedRegex(@"[,.]?\s+(inc|llc|ltd|limited|gmbh|ag|ab|corp|corporation|company|co|b\.?v|s\.?r\.?o|s\.?a|pty)\b\.?", RegexOptions.IgnoreCase)]
     private static partial Regex CompanySuffix();
 
-    /// Folders the app's own registry entry points at.
     /// The app's own folder, if Windows knows it and it isn't shared.
     public static string? HomeOf(InstalledApp app) => PathsOf(app).FirstOrDefault(p => !IsProtected(p) && Directory.Exists(p));
 
@@ -246,8 +349,9 @@ public static partial class Leftovers
 
     static IEnumerable<string> PathsOf(InstalledApp app)
     {
-        var uninstaller = app.UninstallString == "" ? "" : Uninstaller.Command(app.UninstallString, app.Id, File.Exists).File;
-        var icon = app.IconSource is null ? "" : InstalledApps.ParseIcon(app.IconSource).Path;
+        // A game's uninstaller and icon belong to its launcher.
+        var uninstaller = app.UninstallString == "" || app.Launcher is not null ? "" : Uninstaller.Command(app.UninstallString, app.Id, File.Exists).File;
+        var icon = app.IconSource is null || app.Launcher is not null ? "" : InstalledApps.ParseIcon(app.IconSource).Path;
         foreach (var raw in new[] { app.InstallLocation.Trim().Trim('"'), Path.GetDirectoryName(uninstaller), Path.GetDirectoryName(icon) })
             if (!string.IsNullOrWhiteSpace(raw) && Path.IsPathFullyQualified(raw))
                 yield return Path.TrimEndingDirectorySeparator(Path.GetFullPath(raw));

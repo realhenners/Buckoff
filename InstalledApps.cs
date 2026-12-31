@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.IO;
 using System.Security;
+using System.Text.Json;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -38,6 +39,17 @@ public sealed class InstalledApp : INotifyPropertyChanged
     /// Set for Microsoft Store and other packaged apps, which Windows itself removes.
     public string? Package { get; init; }
 
+    /// Epic's own record of a game, which goes when the game does.
+    public string? Manifest { get; init; }
+    /// The program that has to uninstall this game, if it is one.
+    public string? Launcher => Manifest is not null || UninstallString.Contains("com.epicgames.launcher:", StringComparison.OrdinalIgnoreCase) ? "Epic Games"
+        : UninstallString.Contains("steam://uninstall/", StringComparison.OrdinalIgnoreCase) ? "Steam" : null;
+    /// How the game's own shortcuts begin.
+    public string? GameLink => Launcher switch { "Steam" => "steam://rungameid/" + Id.Replace("Steam App ", ""), "Epic Games" => "com.epicgames.launcher://apps/", _ => null };
+    /// Windows Installer keeps records of its own that would be left wrong, and launchers would still count the game as installed.
+    public bool CanForce => Package is null && Manifest is null && CanUninstall && !IsMsi && !Broken && !IsBuckoff
+        && (Launcher is null || !File.Exists(Uninstaller.Command(UninstallString, Id, File.Exists).File));
+
     /// Changes when the app is replaced or updated.
     public (RegistryHive, RegistryView, string, string, string, long?, bool) Stamp => (Hive, View, Id, Name, Version, SizeKb, Broken);
 
@@ -50,7 +62,7 @@ public sealed class InstalledApp : INotifyPropertyChanged
     }
     public long? Kb => SizeKb ?? MeasuredKb;
     public string SizeText => (SizeKb is null && MeasuredKb is not null ? "~" : "") + FormatSize(Kb);
-    public bool IsGame => Id.StartsWith("Steam App ") || UninstallString.Contains("com.epicgames.launcher:", StringComparison.OrdinalIgnoreCase)
+    public bool IsGame => Launcher is not null
         || GameFolders.Any(f => InstallLocation.Contains(f, StringComparison.OrdinalIgnoreCase));
     static readonly string[] GameFolders = [@"\steamapps\common\", @"\Epic Games\", @"\GOG Games\", @"\GOG Galaxy\Games\", @"\Riot Games\", @"\XboxGames\"];
     public string InstalledText => Installed?.ToString("d MMM yyyy") ?? "";
@@ -135,7 +147,44 @@ public static class InstalledApps
                 }
             }
         }
-        return store ? [.. apps.Values, .. StoreApps.Read()] : [.. apps.Values];
+        var folders = apps.Values.Select(a => a.InstallLocation.TrimEnd('\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var epic = EpicGames().Where(g => !folders.Contains(g.InstallLocation.TrimEnd('\\')));
+        return store ? [.. apps.Values, .. epic, .. StoreApps.Read()] : [.. apps.Values, .. epic];
+    }
+
+    /// Epic doesn't put its games on Windows' list, but keeps a file for each one.
+    static IEnumerable<InstalledApp> EpicGames()
+    {
+        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Manifests");
+        if (!Directory.Exists(folder)) yield break;
+        foreach (var file in Directory.EnumerateFiles(folder, "*.item"))
+        {
+            InstalledApp? game = null;
+            try { game = EpicGame(File.ReadAllText(file), file); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            if (game is not null) yield return game;
+        }
+    }
+
+    /// Null for add-ons, which go with their game, and for files that make no sense.
+    public static InstalledApp? EpicGame(string json, string file)
+    {
+        try
+        {
+            using var manifest = JsonDocument.Parse(json);
+            string Text(string name) => manifest.RootElement.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString()!.Trim() : "";
+            var (name, id, main) = (Text("DisplayName"), Text("AppName"), Text("MainGameAppName"));
+            if (name == "" || id == "" || main != "" && main != id) return null;
+            var location = Text("InstallLocation").Replace('/', '\\');
+            return new()
+            {
+                Name = name, Version = Text("AppVersionString"), InstallLocation = location, Manifest = file, CanUninstall = true,
+                IconSource = Text("LaunchExecutable") is { Length: > 0 } exe && location != "" ? Path.Combine(location, exe.Replace('/', '\\')) : null,
+                SizeKb = manifest.RootElement.TryGetProperty("InstallSize", out var size) && size.TryGetInt64(out var bytes) && bytes > 0 ? bytes / 1024 : null,
+                Hive = RegistryHive.LocalMachine, View = RegistryView.Default, Id = "Epic " + id,
+            };
+        }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or ArgumentException) { return null; }
     }
 
     /// Many Windows Installer apps record their uninstall command as ModifyPath, so theirs is never used.
@@ -151,6 +200,7 @@ public static class InstalledApps
     public static bool IsInstalled(InstalledApp app)
     {
         if (app.Package is not null) return StoreApps.IsInstalled(app.Id);
+        if (app.Manifest is not null) return File.Exists(app.Manifest);
         using var root = RegistryKey.OpenBaseKey(app.Hive, app.View);
         using var key = root.OpenSubKey($@"{UninstallPath}\{app.Id}");
         return key is not null && IsListed(n => key.GetValue(n));

@@ -16,6 +16,14 @@ public static partial class Uninstaller
             await Task.Run(() => StoreApps.Remove(package), CancellationToken.None).WaitAsync(stop);
             return !InstalledApps.IsInstalled(app);
         }
+        if (app.Launcher is not null)
+        {
+            // The launcher is often open already and hands the job over, so only the game going counts.
+            // Epic has no documented link that uninstalls a game, so this opens its library.
+            Start(app.Manifest is not null ? ("com.epicgames.launcher://store/library", "") : Command(app.UninstallString, app.Id, File.Exists))?.Dispose();
+            while (await Task.Run(() => InstalledApps.IsInstalled(app), stop)) await Task.Delay(1000, stop);
+            return true;
+        }
         var command = !quiet ? Command(app.UninstallString, app.Id, File.Exists)
             : app.IsMsi ? Command($"msiexec.exe /X{app.Id} /passive /norestart", app.Id, File.Exists) // /passive shows progress, and unlike /quiet can ask for admin rights
             : Command(app.QuietString, app.Id, File.Exists);
@@ -41,7 +49,7 @@ public static partial class Uninstaller
     static Process? Start((string File, string Args) command) => Process.Start(new ProcessStartInfo(command.File, command.Args)
     {
         UseShellExecute = true, // lets the uninstaller ask for admin rights
-        WorkingDirectory = Path.GetDirectoryName(command.File) is { Length: > 0 } folder ? folder : Environment.SystemDirectory,
+        WorkingDirectory = Path.GetDirectoryName(command.File) is { Length: > 0 } folder && Directory.Exists(folder) ? folder : Environment.SystemDirectory,
     });
 
     /// True only if every folder the entry names is gone, and none of them is on a drive that is merely unplugged.

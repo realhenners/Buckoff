@@ -505,6 +505,7 @@
                     <MenuItem x:Name="UninstallItem" Header="_Uninstall" Click="UninstallItem_Click" />
                     <MenuItem x:Name="ModifyItem" Header="_Modify" Click="ModifyItem_Click" />
                     <MenuItem x:Name="RepairItem" Header="_Repair" Click="RepairItem_Click" />
+                    <MenuItem x:Name="ForceItem" Header="F_orce uninstall" Click="ForceItem_Click" />
                     <MenuItem x:Name="FolderItem" Header="Open install _folder" Click="FolderItem_Click" />
                     <MenuItem Header="_Search the web" Click="WebItem_Click" />
                     <MenuItem Header="_Copy name" Click="CopyItem_Click" />
@@ -641,7 +642,7 @@
                     </DataGridTextColumn.ElementStyle>
                 </DataGridTextColumn>
                 <DataGridTextColumn Header="Type" Width="140" Binding="{Binding Kind}" ElementStyle="{StaticResource Cell}" />
-                <DataGridTextColumn Header="Values in it" Width="2*" MinWidth="180" Binding="{Binding Holds}">
+                <DataGridTextColumn Header="Details" Width="2*" MinWidth="180" Binding="{Binding Holds}">
                     <DataGridTextColumn.ElementStyle>
                         <Style TargetType="TextBlock" BasedOn="{StaticResource Cell}">
                             <Setter Property="ToolTip" Value="{Binding Holds}" />

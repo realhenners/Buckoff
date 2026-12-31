@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -15,7 +16,10 @@ public sealed record Backup(string App, DateTime When, string[][] Items, Diction
     [System.Text.Json.Serialization.JsonIgnore] public string Folder { get; init; } = "";
 
     public string WhenText => When.ToString("d MMM yyyy, HH:mm");
-    public string Contents => string.Join(", ", Items.GroupBy(i => i[0]).Select(g => g.Count() == 1 ? $"1 {g.Key.ToLowerInvariant()}" : $"{g.Count()} {Plural(g.Key.ToLowerInvariant())}"));
+    public string Contents => string.Join(", ", Items.GroupBy(i => i[0] == "COM entry" ? i[0] : i[0].ToLowerInvariant()).Select(g => g.Count() == 1 ? $"1 {g.Key}" : $"{g.Count()} {Plural(g.Key)}"));
+    /// Files stay in the Recycle Bin; the backup only knows where they were. Backups from before 1.4 don't list them.
+    [System.Text.Json.Serialization.JsonIgnore] public List<string> Files => [.. Items.Where(i => i[0] is "Folder" or "Shortcut").Select(i => i[1])];
+    public string What => Files.Count == 0 ? "settings" : Files.Count == Items.Length ? "files" : "files and settings";
     /// Windows only reads these from the registry when it starts.
     public bool NeedsRestart => Items.Any(i => i[0] is "Service" or "Firewall rule");
     public override string ToString() => $"{App}, {WhenText}";
@@ -46,9 +50,15 @@ public static partial class Remover
         foreach (var name in new[] { MyRegistry, AdminRegistry })
             if (Path.Combine(backup.Folder, name) is var path && File.Exists(path)) keys.AddRange(ReadKeys(File.ReadAllText(path)));
         var lines = new List<BackupLine>();
+        var bin = InBin(backup);
         foreach (var item in backup.Items)
         {
-            var key = item[0] switch { "Registry key" => item[1], "Service" => $@"HKLM\{Leftovers.ServicesKey}\{item[1]}", _ => null };
+            if (backup.Files.Contains(item[1]))
+            {
+                lines.Add(new(item[0], item[1], OnDisk(item[1]) ? "Already there" : bin.ContainsKey(item[1]) ? "In the Recycle Bin" : "No longer in the Recycle Bin"));
+                continue;
+            }
+            var key = item[0] switch { "Registry key" or "COM entry" or "File association" => item[1], "Service" => $@"HKLM\{Leftovers.ServicesKey}\{item[1]}", _ => null };
             var inside = key is null ? [] : keys.Where(k => Leftovers.IsInside(k.Key, key)).ToList();
             if (inside.Count == 0) lines.Add(new(item[0], item[1], ""));
             foreach (var (found, values) in inside) lines.Add(new(item[0], found, string.Join(", ", values)));
@@ -85,11 +95,11 @@ public static partial class Remover
     {
         string? backup = null, problem = null;
         var settings = chosen.Where(c => !c.OnDisk).ToList();
-        if (settings.Count > 0)
+        if (chosen.Count > 0)
         {
             try
             {
-                backup = BackUp(appName, settings);
+                backup = BackUp(appName, [.. chosen]);
                 var mine = settings.Where(s => s.Path.StartsWith(@"HKCU\")).ToList();
                 if (mine.Count > 0) Import(DeletionFile(mine));
                 // Tasks the user made can go without admin rights, so try that before asking.
@@ -100,12 +110,81 @@ public static partial class Remover
             catch (Exception e) { problem = e.Message; }
         }
         // Last, so services have stopped using them.
+        var binned = 0;
         foreach (var item in chosen.Where(c => c.OnDisk))
-            if (!Recycle(item.Path, window))
+            if (Recycle(item.Path, window)) binned++;
+            else
                 problem ??= InUse.By([item.Path]) is { Count: > 0 } users
                     ? $"{string.Join(", ", users)} is using some of the files. Close it, then try again."
                     : "Some files are in use, or removing them was cancelled.";
+        if (backup is not null && settings.Count == 0 && binned == 0) // nothing happened, so there is nothing to undo
+        {
+            Directory.Delete(backup, true);
+            backup = null;
+        }
         return (backup, problem);
+    }
+
+    static bool OnDisk(string path) => File.Exists(path) || Directory.Exists(path);
+
+    /// Which of a backup's files are in the Recycle Bin, and under what name.
+    static Dictionary<string, string> InBin(Backup backup)
+    {
+        var found = new Dictionary<string, string>();
+        var user = WindowsIdentity.GetCurrent().User!.Value;
+        foreach (var drive in backup.Files.GroupBy(p => Path.GetPathRoot(p)!))
+        {
+            var bin = Path.Combine(drive.Key, "$Recycle.Bin", user);
+            if (!Directory.Exists(bin)) continue;
+            var records = new List<(string Path, DateTime Deleted, string Data)>();
+            foreach (var record in Directory.EnumerateFiles(bin, "$I*"))
+            {
+                try
+                {
+                    if (ReadBinRecord(File.ReadAllBytes(record)) is var (path, deleted) && Path.Combine(bin, "$R" + Path.GetFileName(record)[2..]) is var data && OnDisk(data)) records.Add((path, deleted, data));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            // The same folder may have been removed more than once. This backup's went in just after the backup was made.
+            var from = backup.When.ToUniversalTime();
+            foreach (var file in drive)
+                if (records.Where(r => r.Path.Equals(file, StringComparison.OrdinalIgnoreCase) && r.Deleted > from.AddSeconds(-5) && r.Deleted < from.AddHours(1)).OrderBy(r => r.Deleted).FirstOrDefault().Data is { } data)
+                    found[file] = data;
+        }
+        return found;
+    }
+
+    /// Windows keeps a small "$I" file for everything in the bin: format, size, time deleted, and where it was.
+    public static (string Path, DateTime Deleted)? ReadBinRecord(byte[] record)
+    {
+        if (record.Length < 28) return null;
+        var start = BitConverter.ToInt64(record) switch { 1 => 24, 2 => 28, _ => 0 }; // version 2 has the path's length first
+        if (start == 0) return null;
+        try { return (Encoding.Unicode.GetString(record[start..]).Split('\0')[0], DateTime.FromFileTimeUtc(BitConverter.ToInt64(record, 16))); }
+        catch (ArgumentOutOfRangeException) { return null; }
+    }
+
+    /// Moves a backup's files out of the Recycle Bin. Never replaces anything. Returns what couldn't be put back.
+    static List<string> RestoreFiles(Backup backup, nint window)
+    {
+        var problems = new List<string>();
+        var bin = InBin(backup);
+        foreach (var file in backup.Files)
+        {
+            var name = Path.GetFileName(file);
+            if (OnDisk(file))
+            {
+                if (bin.ContainsKey(file)) problems.Add($"{name} is there already, so the old one stays in the Recycle Bin.");
+            }
+            else if (!bin.TryGetValue(file, out var data)) problems.Add($"{name} is no longer in the Recycle Bin.");
+            else if (!Shell(2 /* FO_MOVE */, data, file, 0x10 | 0x200 /* NOCONFIRMATION | NOCONFIRMMKDIR */, window) || !OnDisk(file)) problems.Add($"Windows couldn't put {name} back.");
+            else
+            {
+                try { File.Delete(Path.Combine(Path.GetDirectoryName(data)!, "$I" + Path.GetFileName(data)[2..])); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // only leaves an empty line in the bin
+            }
+        }
+        return problems;
     }
 
     /// Runs a second copy of Buckoff as admin, so there is one prompt however many items there are.
@@ -134,8 +213,15 @@ public static partial class Remover
         return [.. found.OrderByDescending(b => b.When)];
     }
 
-    /// Puts a backup's settings back over whatever is there now. The backup is kept. Returns what went wrong, if anything did.
-    public static string? Restore(Backup backup)
+    /// Puts a backup's files back, then its settings over whatever is there now. The backup is kept. Returns what went wrong, if anything did.
+    public static string? Restore(Backup backup, nint window)
+    {
+        var problems = RestoreFiles(backup, window);
+        if (RestoreSettings(backup) is { } problem) problems.Add(problem);
+        return problems.Count == 0 ? null : string.Join(" ", problems);
+    }
+
+    static string? RestoreSettings(Backup backup)
     {
         try
         {
@@ -147,7 +233,7 @@ public static partial class Remover
                 AskForAdmin("--restore", JsonSerializer.Serialize(admin), "Windows couldn't restore some of them.");
             return null;
         }
-        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "Some of them need permission from Windows, and it was declined."; }
+        catch (Win32Exception e) when (e.NativeErrorCode == 1223) { return "Some settings need permission from Windows, and it was declined."; }
         catch (Exception e) { return e.Message; }
     }
 
@@ -185,7 +271,7 @@ public static partial class Remover
             ok &= Exec("sc.exe", "delete", service.Path).Code == 0;
         }
         foreach (var task in items["Scheduled task"]) ok &= DeleteTask(task.Path);
-        var registry = items["Registry key"].Concat(items["Startup entry"]).ToList();
+        var registry = items.SelectMany(g => g).Where(i => i.IsKey || i.Kind == "Startup entry").ToList();
         if (registry.Count > 0) Try(() => Import(DeletionFile(registry)));
         var rules = items["Firewall rule"].Select(r => r.Path).ToList();
         if (rules.Count > 0) ok &= RemoveFirewallRules(rules);
@@ -220,7 +306,8 @@ public static partial class Remover
             var text = item.Path.StartsWith(@"HKCU\") ? mine : admins;
             switch (item.Kind)
             {
-                case "Registry key": text.Append(Export(item.Path)); break;
+                case "Folder" or "Shortcut": break; // the Recycle Bin has them
+                case "Registry key" or "COM entry" or "File association": text.Append(Export(item.Path)); break;
                 case "Service": text.Append(Export($@"HKLM\{Leftovers.ServicesKey}\{item.Path}")); break;
                 case "Startup entry": AddValue(text, SplitValue(item.Path)); break;
                 case "Firewall rule": AddValue(text, ($@"HKLM\{Leftovers.FirewallKey}", item.Id!)); break;
@@ -241,7 +328,7 @@ public static partial class Remover
         var files = new Dictionary<string, string>();
         foreach (var (name, xml) in tasks) Save(files[name] = $"Task {files.Count + 1} {SafeName(name.Trim('\\'))}.xml", xml);
         File.WriteAllText(Path.Combine(folder, "How to restore.txt"), """
-            In Buckoff: open Backups and choose Restore. By hand:
+            In Buckoff: open Backups, open this one and choose Restore. By hand:
             Registry files: double-click them. Then restart Windows if they held services or firewall rules.
             Task files: open Task Scheduler, choose Action > Import Task, and pick the file.
             Files and folders: restore them from the Recycle Bin.
@@ -280,7 +367,7 @@ public static partial class Remover
         foreach (var item in items)
         {
             if (item.Path.Any(char.IsControl)) continue; // would break the file's line format
-            if (item.Kind == "Registry key") text.AppendLine($"[-{FullName(item.Path)}]").AppendLine();
+            if (item.IsKey) text.AppendLine($"[-{FullName(item.Path)}]").AppendLine();
             else
             {
                 var (key, name) = SplitValue(item.Path);
@@ -346,16 +433,19 @@ public static partial class Remover
         return root.OpenSubKey(key[5..]);
     }
 
-    static bool Recycle(string path, nint window)
+    // ALLOWUNDO | NOCONFIRMATION | WANTNUKEWARNING: use the Recycle Bin, and have
+    // Windows ask before anything that won't fit there is deleted for good.
+    static bool Recycle(string path, nint window) => Shell(3 /* FO_DELETE */, path, null, 0x40 | 0x10 | 0x4000, window);
+
+    static bool Shell(uint job, string from, string? to, ushort flags, nint window)
     {
         var operation = new FileOperation
         {
             Window = window,
-            Function = 3, // FO_DELETE
-            From = path + "\0", // the marshaller adds the second terminator
-            // ALLOWUNDO | NOCONFIRMATION | WANTNUKEWARNING: use the Recycle Bin, and have
-            // Windows ask before anything that won't fit there is deleted for good.
-            Flags = 0x40 | 0x10 | 0x4000,
+            Function = job,
+            From = from + "\0", // the marshaller adds the second terminator
+            To = to is null ? null : to + "\0",
+            Flags = flags,
         };
         return SHFileOperation(ref operation) == 0 && !operation.Aborted;
     }

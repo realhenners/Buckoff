@@ -97,6 +97,39 @@ static class SelfCheck
         Equal(false, Leftovers.RunsFrom(@"C:\Apps\Foobar\x.exe", owned));
         Equal(false, Leftovers.RunsFrom(@"C:\Windows\cmd.exe /c C:\Apps\Foo\x.exe", owned));
         Equal(false, Leftovers.RunsFrom(@"C:\Apps\Foo\..\Bar\x.exe", owned));
+        // A type that belongs to Windows must stay, even when the app took it over.
+        const string opens = @"""C:\Apps\Foo\x.exe"" ""%1""", edits = @"C:\Windows\notepad.exe %1";
+        Equal(true, Leftovers.IsOwnFileType([opens], @"C:\Apps\Foo\x.exe,1", owned));
+        Equal(true, Leftovers.IsOwnFileType([opens, opens], null, owned));
+        Equal(false, Leftovers.IsOwnFileType([opens], @"%SystemRoot%\system32\imageres.dll,-102", owned));
+        Equal(false, Leftovers.IsOwnFileType([opens, edits], null, owned));
+        Equal(false, Leftovers.IsOwnFileType([opens, null], null, owned));
+        Equal(false, Leftovers.IsOwnFileType([], null, owned));
+        Equal("Directory,HTTPS,.txt,*", string.Join(",", new[] { "Directory", "HTTPS", ".txt", "*", "Foo.Document" }.Where(Leftovers.IsSharedType)));
+
+        InstalledApp Game(string id, string uninstall, string location) => new() { Name = "G", Id = id, UninstallString = uninstall, InstallLocation = location, IconSource = @"C:\Steam\steam\games\a.ico", CanUninstall = true, Hive = 0, View = 0 };
+        var steam = Game("Steam App 10", @"""C:\Steam\steam.exe"" steam://uninstall/10", @"E:\Lib\steamapps\common\G");
+        Equal("Steam|steam://rungameid/10|True", $"{steam.Launcher}|{steam.GameLink}|{steam.IsGame}");
+        Equal(@"E:\Lib\steamapps\workshop\content\10|E:\Lib\steamapps\shadercache\10", string.Join("|", Leftovers.SteamFolders(steam)));
+        Equal(0, Leftovers.SteamFolders(Game("Steam App 10", "", @"E:\Games\G")).Count());
+        Equal(0, Leftovers.SteamFolders(Game("Steam App 1\\..", "", @"E:\Lib\steamapps\common\G")).Count());
+
+        const string item = """{"DisplayName":"Some Game","AppName":"Abc","MainGameAppName":"Abc","InstallLocation":"E:/Epic/SomeGame","LaunchExecutable":"Bin/G.exe","InstallSize":2097152,"AppVersionString":"1.2"}""";
+        var epic = InstalledApps.EpicGame(item, @"C:\x.item")!;
+        Equal(@"Some Game|Epic Abc|1.2|2048|E:\Epic\SomeGame|E:\Epic\SomeGame\Bin/G.exe|Epic Games|False".Replace("Bin/", @"Bin\"), $"{epic.Name}|{epic.Id}|{epic.Version}|{epic.SizeKb}|{epic.InstallLocation}|{epic.IconSource}|{epic.Launcher}|{epic.CanForce}");
+        Equal(null, InstalledApps.EpicGame(item.Replace("\"MainGameAppName\":\"Abc\"", "\"MainGameAppName\":\"Other\""), ""));
+        Equal(null, InstalledApps.EpicGame("[]", ""));
+        Equal(null, InstalledApps.EpicGame("{ broken", ""));
+        Equal(false, new InstalledApp { Name = "", Id = "{A}", IsMsi = true, CanUninstall = true, Hive = 0, View = 0 }.CanForce);
+
+        var deleted = new DateTime(2026, 12, 31, 1, 2, 3, DateTimeKind.Utc);
+        byte[] Record(long version, byte[] rest) => [.. BitConverter.GetBytes(version), .. BitConverter.GetBytes(5L), .. BitConverter.GetBytes(deleted.ToFileTimeUtc()), .. rest];
+        Equal((@"C:\é\x", deleted), Remover.ReadBinRecord(Record(2, [.. BitConverter.GetBytes(7), .. System.Text.Encoding.Unicode.GetBytes("C:\\é\\x\0")])));
+        Equal((@"C:\a", deleted), Remover.ReadBinRecord(Record(1, [.. System.Text.Encoding.Unicode.GetBytes("C:\\a\0\0\0")])));
+        Equal(null, Remover.ReadBinRecord(Record(9, new byte[30])));
+        Equal(null, Remover.ReadBinRecord([1, 2]));
+        Equal("1 folder, 2 COM entries|files and settings", new Backup("", default, [["Folder", @"C:\a"], ["COM entry", "a"], ["COM entry", "b"]], []) is var mixed ? $"{mixed.Contents}|{mixed.What}" : "");
+
         Equal((@"C:\a=b\x.exe", "X (UDP in)"), Leftovers.FirewallRule(@"v2.33|Action=Allow|Dir=In|Protocol=17|Profile=Public|App=C:\a=b\x.exe|Name=X|"));
         Equal(null, Leftovers.FirewallRule("v2.33|Action=Allow|Dir=Out|Name=Y|"));
         Equal("a.exe|b.exe", string.Join("|", Leftovers.TaskPrograms("<Task xmlns='http://x'><Actions><Exec><Command>a.exe</Command></Exec><Exec><Command>b.exe</Command></Exec></Actions></Task>")));

@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0 (not released yet)
+
+- Added Force uninstall, for apps whose uninstaller is missing or broken. It shows everything first and can be undone
+- Restore now puts files back too, not only settings
+- Finds file associations and COM entries that apps leave behind
+- Waits properly for Steam, which used to look like a failed uninstall if Steam was already open
+- Finds what Steam games leave behind: workshop items, shaders and shortcuts
+- Lists Epic Games Store games, and opens Epic's launcher to uninstall them
+- Update checks always ask for a fresh answer
+
 ## 1.3.0 (31 December 2026)
 
 - Added a proper installer, which replaces the setup script

@@ -18,23 +18,27 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 - **Uninstalls** using the app's own uninstaller, or Windows itself for Store apps, then checks that the app is really gone.
 - **Uninstalls several apps in a row**, quietly if they support it. Select them with Ctrl or Shift.
 - **Clears broken entries**: apps still listed after their files are gone.
+- **Force uninstalls** apps whose uninstaller is missing or broken, from the right-click menu. You see everything it found first.
+- **Handles Steam and Epic games.** Steam removes its own. For Epic games, Buckoff opens the launcher and notices when the game is gone.
 - **Finds leftovers** and tells you why each one is listed.
 - **Removes only what you tick.** Nothing is ticked for you.
-- **Restores settings** it removed, from Backups in the menu.
+- **Puts back** the files and settings it removed, from Backups in the menu.
 
 ## What it looks for
 
 | Leftover | How it's matched | How to get it back |
 |---|---|---|
-| Folders | The app's install record, or its exact name | Recycle Bin |
-| Shortcuts | The app's exact name | Recycle Bin |
+| Folders | The app's install record, or its exact name | Backups, while it's still in the Recycle Bin |
+| Shortcuts | The app's exact name, or the game they start | Backups, while it's still in the Recycle Bin |
 | Registry keys | The app's exact name | Backups |
+| File associations | Open files with a program in the app's folder, and nothing else | Backups |
+| COM entries | Load a program from the app's folder | Backups |
 | Startup entries | Runs a program in the app's folder | Backups |
 | Scheduled tasks | Runs a program in the app's folder | Backups |
 | Services | Runs a program in the app's folder | Backups, then restart Windows |
 | Firewall rules | Applies to a program in the app's folder | Backups, then restart Windows |
 
-To restore settings, open **Menu**, then **Backups**, open one to see everything in it, and click **Restore**. Restoring overwrites any of those settings that changed since. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
+To put things back, open **Menu**, then **Backups**, open one to see everything in it, and click **Restore**. Restoring overwrites any of those settings that changed since, but never replaces a file. Files can only come back until you empty the Recycle Bin. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
 
 ### Microsoft Store apps
 
@@ -45,6 +49,8 @@ Windows removes these itself and **permanently deletes what the app saved on you
 - Anything another installed app still uses is skipped, and so are Windows' own folders.
 - It scans again right before removing, and stops if the app has been reinstalled.
 - Settings are only removed once their backup exists.
+- Menus and link types that every app shares, such as the right-click menu for folders, are never listed.
+- Force uninstall refuses apps with a driver in their folder. It isn't offered for Windows Installer apps, which keep records of their own.
 - Drivers are never listed, because removing the wrong one can stop Windows from starting.
 
 It would rather miss a leftover than list something that isn't one. **Do check the list, though:** leftovers can include your saves, settings and files.
@@ -111,7 +117,8 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 
 ## Not supported yet
 
-- Drivers, file associations and COM entries
+- Drivers
+- Force uninstalling Windows Installer (MSI) apps
 - Watching an install to record what it adds
 
 ## Licence
