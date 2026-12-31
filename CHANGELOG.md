@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.1 (not released yet)
+
+- Fixed updating from inside Buckoff, which failed with "being used by another process"
+- If an update fails, Buckoff opens again
+
 ## 1.4.0 (31 December 2026)
 
 - Added Force uninstall, for apps whose uninstaller is missing or broken. It shows everything first and can be undone
@@ -8,7 +13,6 @@
 - Waits properly for Steam, which used to look like a failed uninstall if Steam was already open
 - Finds what Steam games leave behind: workshop items, shaders and shortcuts
 - Lists Epic Games Store games, and opens Epic's launcher to uninstall them
-- Update checks always ask for a fresh answer
 
 ## 1.3.0 (31 December 2026)
 

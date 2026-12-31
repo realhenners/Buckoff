@@ -32,6 +32,8 @@ public partial class App : Application
 #endif
         if (!Motion.On)
             foreach (var key in new[] { "Quick", "Medium", "Springy" }) Resources[key] = new Duration(TimeSpan.Zero);
+        // Programs that Buckoff opens start in the same folder, and would stop an update from replacing it.
+        Environment.CurrentDirectory = Environment.SystemDirectory;
         base.OnStartup(e);
     }
 }

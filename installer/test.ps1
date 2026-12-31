@@ -8,8 +8,8 @@ $link = "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\Buckoff.lnk"
 $entry = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Buckoff'
 
 function Check($what, $ok) { if (-not $ok) { throw "FAILED: $what" }; "ok: $what" }
-function Run($file, $arguments) {
-    $p = Start-Process $file $arguments -PassThru
+function Run($file, $arguments, $from = $PWD) {
+    $p = Start-Process $file $arguments -WorkingDirectory $from -PassThru
     if (-not $p.WaitForExit(120000)) { $p.Kill(); throw "$file $arguments never finished." }
     $p.ExitCode
 }
@@ -25,7 +25,8 @@ $files = @(Get-ChildItem $target -Recurse -File).Count
 $app = Start-Process $exe -PassThru
 Check 'opens a window' (Wait-For { $app.Refresh(); $app.MainWindowHandle -ne 0 })
 Set-Content "$target\stale.txt" 'from an older version'
-Check 'updates over an open copy' ((Run $Setup '/S /open') -eq 0)
+# From the installed folder, because that's where Buckoff starts it.
+Check 'updates over an open copy' ((Run $Setup '/S /open' $target) -eq 0)
 Check 'closed the old copy' $app.HasExited
 Check 'removed files the new version does not have' (-not (Test-Path "$target\stale.txt"))
 Check 'opens again after updating' (Wait-For { Get-Open })
@@ -36,5 +37,5 @@ $held = [IO.File]::Open("$target\Buckoff.dll", 'Open', 'Read', 'None')
 try { Check 'reports an update that was blocked' ((Run $Setup '/S') -eq 1) } finally { $held.Close() }
 Check 'kept the old copy whole' ((@(Get-ChildItem $target -Recurse -File).Count -eq $files) -and (Test-Tidy))
 
-Check 'uninstalls' ((Run "$target\Uninstall.exe" '/S') -eq 0)
+Check 'uninstalls' ((Run "$target\Uninstall.exe" '/S' $target) -eq 0)
 Check 'leaves nothing behind' ((Wait-For { -not (Test-Path $target) }) -and (Test-Tidy) -and -not (Test-Path $link) -and -not (Test-Path $entry))
