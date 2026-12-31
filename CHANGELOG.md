@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.5.0 (not released yet)
+## 1.5.0 (31 December 2026)
 
 - Added Startup apps: see what starts with Windows, and turn it on or off
 - Added Browser extensions: see them all in one list, and jump to the page that removes them
