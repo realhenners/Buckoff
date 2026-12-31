@@ -51,7 +51,10 @@ public static class Remover
         }
         // Last, so services have stopped using them.
         foreach (var item in chosen.Where(c => c.OnDisk))
-            if (!Recycle(item.Path, window)) problem ??= "Some files are in use, or removing them was cancelled.";
+            if (!Recycle(item.Path, window))
+                problem ??= InUse.By([item.Path]) is { Count: > 0 } users
+                    ? $"{string.Join(", ", users)} is using some of the files. Close it, then try again."
+                    : "Some files are in use, or removing them was cancelled.";
         return (backup, problem);
     }
 

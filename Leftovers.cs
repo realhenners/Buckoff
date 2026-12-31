@@ -226,6 +226,9 @@ public static partial class Leftovers
     private static partial Regex CompanySuffix();
 
     /// Folders the app's own registry entry points at.
+    /// The app's own folder, if Windows knows it and it isn't shared.
+    public static string? HomeOf(InstalledApp app) => PathsOf(app).FirstOrDefault(p => !IsProtected(p) && Directory.Exists(p));
+
     static IEnumerable<string> PathsOf(InstalledApp app)
     {
         var uninstaller = app.UninstallString == "" ? "" : Uninstaller.Command(app.UninstallString, app.Id, File.Exists).File;

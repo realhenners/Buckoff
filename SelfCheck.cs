@@ -69,6 +69,25 @@ static class SelfCheck
         Equal(null, Leftovers.FirewallRule("v2.33|Action=Allow|Dir=Out|Name=Y|"));
         Equal("a.exe|b.exe", string.Join("|", Leftovers.TaskPrograms("<Task xmlns='http://x'><Actions><Exec><Command>a.exe</Command></Exec><Exec><Command>b.exe</Command></Exec></Actions></Task>")));
 
+        var odd = new InstalledApp { Name = "=a\"b", Publisher = "P,Q", Installed = new(2026, 12, 31), Id = "", Hive = 0, View = 0 };
+        Equal("\"'=a\"\"b\",\"P,Q\",\"\",\"\",\"2026-12-31\"", InstalledApps.Table([odd], csv: true).Split("\r\n")[1]);
+        Equal("=a\"b\tP,Q\t\t\t2026-12-31", InstalledApps.Table([odd], csv: false).Split("\r\n")[1]);
+        Equal(true, new InstalledApp { Name = "", IconSource = @"C:\x\buckoff.exe,0", Id = "", Hive = 0, View = 0 }.IsBuckoff);
+
+        var temp = Directory.CreateTempSubdirectory("buckoff-check");
+        try
+        {
+            var saved = Path.Combine(temp.FullName, "Settings.json");
+            Equal(new Settings(), Settings.Load(saved));
+            new Settings(1000, 700, true, "SizeKb", true).Save(saved);
+            Equal(new Settings(1000, 700, true, "SizeKb", true), Settings.Load(saved));
+            File.WriteAllText(saved, "{ broken");
+            Equal(new Settings(), Settings.Load(saved));
+            Equal(0, InUse.By([temp.FullName]).Count);
+            using (File.Open(saved, FileMode.Open, FileAccess.Read, FileShare.None)) Equal(1, InUse.By([temp.FullName]).Count);
+        }
+        finally { temp.Delete(true); }
+
         Equal("", InstalledApp.FormatSize(null));
         Equal("1 MB", InstalledApp.FormatSize(12));
         Equal("500 MB", InstalledApp.FormatSize(500 * 1024));

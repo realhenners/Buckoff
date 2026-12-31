@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
@@ -15,14 +17,32 @@ public partial class MainWindow : Window
 {
     ICollectionView? view;
     readonly ObservableCollection<InstalledApp> apps = [];
-    Action? go; // what the prompt's main button does
+    Action? go, extra; // what the prompt's main and third buttons do
+    Action? back; // what closing the prompt does, when it isn't going back to the apps
     bool removing;
     InstalledApp? unfinished; // its uninstaller may still be open after we stopped waiting
     InstalledApp? leftoversOf;
     CancellationTokenSource? running;
     bool reloading;
 
-    public MainWindow() => InitializeComponent();
+    readonly Settings settings = Settings.Load();
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        // The screen may be smaller than last time.
+        Width = Math.Clamp(settings.Width, MinWidth, Math.Max(MinWidth, SystemParameters.WorkArea.Width));
+        Height = Math.Clamp(settings.Height, MinHeight, Math.Max(MinHeight, SystemParameters.WorkArea.Height));
+        if (settings.Maximized) WindowState = WindowState.Maximized;
+    }
+
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        var sorted = List.Columns.FirstOrDefault(c => c.SortDirection is not null);
+        new Settings(RestoreBounds.Width, RestoreBounds.Height, WindowState == WindowState.Maximized,
+            sorted?.SortMemberPath ?? nameof(InstalledApp.Name), sorted?.SortDirection == ListSortDirection.Descending).Save();
+        base.OnClosing(e);
+    }
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -41,10 +61,11 @@ public partial class MainWindow : Window
         Motion.Rise(Mascot);
         view = CollectionViewSource.GetDefaultView(apps);
         view.Filter = Matches;
-        view.SortDescriptions.Add(new(nameof(InstalledApp.Name), ListSortDirection.Ascending));
+        var sorted = List.Columns.FirstOrDefault(c => c.SortMemberPath == settings.Sort) ?? List.Columns[0];
+        var direction = settings.Descending ? ListSortDirection.Descending : ListSortDirection.Ascending;
+        view.SortDescriptions.Add(new(sorted.SortMemberPath, direction));
         List.ItemsSource = view;
-        List.Columns[0].SortDirection = ListSortDirection.Ascending;
-        ShowBackupsButton();
+        sorted.SortDirection = direction;
         await Reload(store: false); // Store apps take a moment longer
         await Reload();
     }
@@ -129,7 +150,7 @@ public partial class MainWindow : Window
         {
             ShowPrompt($"{app.Name} is still installed", "Windows needed permission to run its uninstaller, and it was declined.", "Close");
         }
-        catch (Exception ex) { ShowPrompt($"Couldn't uninstall {app.Name}", ex.Message, "Close"); }
+        catch (Exception ex) { ShowError($"Couldn't uninstall {app.Name}", ex.Message, "Close", ex); }
         finally
         {
             running = null;
@@ -165,7 +186,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            if (leftoversOf == app && !again) ShowPrompt($"{app.Name} is uninstalled", $"Couldn't check for leftovers: {ex.Message}", "Close");
+            if (leftoversOf == app && !again) ShowError($"{app.Name} is uninstalled", $"Couldn't check for leftovers: {ex.Message}", "Close", ex);
             return;
         }
         if (leftoversOf != app) return; // skipped, or moved on to another app
@@ -186,7 +207,7 @@ public partial class MainWindow : Window
 
         LeftoverList.ItemsSource = found;
         LeftoverList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = BackupsButton.Visibility = Visibility.Collapsed;
+        AppsView.Visibility = SearchTab.Visibility = BackupList.Visibility = MenuButton.Visibility = Visibility.Collapsed;
         if (!again) Motion.Enter(LeftoverList, from: 60);
         ShowChoice();
     }
@@ -206,9 +227,24 @@ public partial class MainWindow : Window
         if (leftoversOf is not { } app || removing) return;
         var size = Shown.Sum(f => f.SizeKb ?? 0);
         var ticked = Shown.Count(f => f.Ticked);
+        var all = ticked == Shown.Count;
         ShowPrompt($"{app.Name} left {Things(Shown.Count)} behind" + (size > 0 ? $", {InstalledApp.FormatSize(size)}" : ""),
-            "Tick what to remove. Some of it may be your saves, settings or files.", "Back to apps",
-            ticked == 0 ? "Remove" : $"Remove {ticked}", ticked == 0 ? null : () => RemoveTicked(app));
+            all ? "Everything is ticked, including anything that may be your saves, settings or files." : "Tick what to remove. Some of it may be your saves, settings or files.", "Back to apps",
+            ticked == 0 ? "Remove" : $"Remove {ticked}", ticked == 0 ? null : () => RemoveTicked(app),
+            all ? "Untick all" : "Select all", all ? () => TickAll(false) : AskTickAll);
+    }
+
+    void AskTickAll()
+    {
+        if (Shown.Count == 1) TickAll(true);
+        else ShowPrompt($"Select all {Things(Shown.Count)}?", "Your saves, settings or files may be among them, so look through the list first.", "Cancel",
+            "Select all", () => TickAll(true), back: ShowChoice);
+    }
+
+    void TickAll(bool on)
+    {
+        foreach (var item in Shown) item.Ticked = on;
+        ShowChoice();
     }
 
     void Tick_Changed(object? sender, DataTransferEventArgs e) => ShowChoice();
@@ -221,7 +257,7 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    async void RemoveTicked(InstalledApp app)
+    async void RemoveTicked(InstalledApp app, bool evenInUse = false)
     {
         if (removing) return;
         removing = true;
@@ -232,6 +268,13 @@ public partial class MainWindow : Window
         var window = new WindowInteropHelper(this).Handle;
         try
         {
+            if (!evenInUse && await Task.Run(() => InUse.By(chosen.Where(c => c.OnDisk).Select(c => c.Path))) is { Count: > 0 } users)
+            {
+                removing = false;
+                ShowPrompt($"Close {string.Join(", ", users)} first", "It has some of these files open. Close it, then carry on, or those files will stay.", "Cancel",
+                    "Carry on", () => RemoveTicked(app, evenInUse: true), back: ShowChoice);
+                return;
+            }
             var (removed, left, backup, problem) = await Task.Run(() =>
             {
                 List<Leftover> Scan() => Leftovers.Find(app, InstalledApps.Read(all: true));
@@ -258,9 +301,10 @@ public partial class MainWindow : Window
             if (backup is not null) where.Add("Settings were backed up first.");
             ShowPrompt(failed == 0 ? $"Removed {Things(chosen.Count)}" : $"Removed {removed.Count} of {Things(chosen.Count)}",
                 string.Join(" ", where), left.Count == 0 ? "Close" : "Back to apps",
-                backup is null ? null : "Backups", backup is null ? null : ShowBackups);
+                backup is null ? null : "Backups", backup is null ? null : ShowBackups,
+                failed == 0 ? null : "Copy details", () => CopyDetails(string.Join("\r\n", chosen.Where(c => !goneKeys.Contains(c.Key)).Select(c => $"Not removed: {c}"))));
         }
-        catch (Exception ex) { ShowPrompt("Couldn't finish removing", ex.Message, "Back to apps"); }
+        catch (Exception ex) { ShowError("Couldn't finish removing", ex.Message, "Back to apps", ex); }
         finally
         {
             removing = false;
@@ -268,12 +312,62 @@ public partial class MainWindow : Window
         }
     }
 
-    void ShowBackupsButton() =>
-        BackupsButton.Visibility = AppsView.IsVisible && Remover.Backups().Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-
     void Backups_Click(object sender, RoutedEventArgs e)
     {
         if (running is null) ShowBackups();
+    }
+
+    void Menu_Click(object sender, RoutedEventArgs e)
+    {
+        if (running is not null || removing) return;
+        BackupsItem.IsEnabled = Remover.Backups().Count > 0;
+        MainMenu.PlacementTarget = MenuButton;
+        MainMenu.IsOpen = true;
+    }
+
+    void About_Click(object sender, RoutedEventArgs e) =>
+        ShowPrompt($"Buckoff {Version}", "By Henners. Free software under the GNU General Public License, version 3, with no warranty.", "Close",
+            "GitHub", () => Open(Home), "Licence", () => Open(Home + "/blob/main/LICENSE"));
+
+    const string Home = "https://github.com/realhenners/Buckoff";
+    static string Version => typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
+
+    static void Open(string target) => Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+
+    void Export_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.SaveFileDialog { FileName = "Installed apps", Filter = "Spreadsheet (*.csv)|*.csv|Text file (*.txt)|*.txt" };
+        if (dialog.ShowDialog(this) != true) return;
+        var shown = List.Items.Cast<InstalledApp>().ToList();
+        try
+        {
+            File.WriteAllText(dialog.FileName, InstalledApps.Table(shown, csv: !dialog.FileName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)), Encoding.UTF8);
+            ShowPrompt($"Saved {shown.Count} {(shown.Count == 1 ? "app" : "apps")}", dialog.FileName, "Close", "Show file", () => ShowInExplorer(dialog.FileName));
+        }
+        catch (Exception ex) { ShowError("Couldn't save the list", ex.Message, "Close", ex); }
+    }
+
+    void List_ContextMenuOpening(object sender, ContextMenuEventArgs e)
+    {
+        // The mouse has to be on a row; the keyboard's menu key (no position) uses the selected one.
+        var onRow = e.CursorLeft < 0 || e.OriginalSource is DependencyObject o && ItemsControl.ContainerFromElement(List, o) is DataGridRow;
+        if (!onRow || List.SelectedItem is not InstalledApp app)
+        {
+            e.Handled = true;
+            return;
+        }
+        UninstallItem.IsEnabled = app.CanUninstall && running is null && !removing;
+        FolderItem.IsEnabled = Leftovers.HomeOf(app) is not null;
+    }
+
+    InstalledApp Chosen => (InstalledApp)List.SelectedItem;
+    void UninstallItem_Click(object sender, RoutedEventArgs e) => Ask(Chosen);
+    void CopyItem_Click(object sender, RoutedEventArgs e) => Copy(Chosen.Name);
+    void WebItem_Click(object sender, RoutedEventArgs e) => Open("https://duckduckgo.com/?q=" + Uri.EscapeDataString($"{Chosen.Name} {Chosen.Publisher}".Trim()));
+    void FolderItem_Click(object sender, RoutedEventArgs e)
+    {
+        // Opened through Explorer by name, so a recorded path can't start a program.
+        if (Leftovers.HomeOf(Chosen) is { } folder) Process.Start("explorer.exe", $"\"{folder}\"");
     }
 
     void ShowBackups()
@@ -283,7 +377,7 @@ public partial class MainWindow : Window
         if (!BackupList.IsVisible) Motion.Enter(BackupList, from: 60);
         BackupList.ItemsSource = backups;
         BackupList.Visibility = Visibility.Visible;
-        AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = BackupsButton.Visibility = Visibility.Collapsed;
+        AppsView.Visibility = SearchTab.Visibility = LeftoverList.Visibility = MenuButton.Visibility = Visibility.Collapsed;
         ShowPrompt(backups.Count == 1 ? "1 backup" : $"{backups.Count} backups",
             "Restore puts settings back. Files and folders are in the Recycle Bin.", "Back to apps");
     }
@@ -293,7 +387,7 @@ public partial class MainWindow : Window
         if (removing) return;
         var backup = (Backup)((FrameworkElement)sender).DataContext;
         BackupList.SelectedItem = backup;
-        ShowPrompt($"Restore {backup.App}'s settings?", "Any of them that changed since the backup will be overwritten.", "Cancel", "Restore", () => Restore(backup));
+        ShowPrompt($"Restore {backup.App}'s settings?", "Any of them that changed since the backup will be overwritten.", "Cancel", "Restore", () => Restore(backup), back: ShowBackups);
         PromptDismiss.Focus();
     }
 
@@ -306,8 +400,9 @@ public partial class MainWindow : Window
         var problem = await Task.Run(() => Remover.Restore(backup));
         removing = false;
         if (problem is null) Motion.Rise(Mascot);
-        ShowPrompt(problem is null ? $"Restored {backup.App}'s settings" : "Couldn't restore everything",
-            problem ?? (backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules." : "Files and folders are in the Recycle Bin."), "Back to apps");
+        if (problem is not null) ShowError("Couldn't restore everything", problem, "Back to apps");
+        else ShowPrompt($"Restored {backup.App}'s settings",
+            (backup.NeedsRestart ? "Restart Windows to bring back its services and firewall rules." : "Files and folders are in the Recycle Bin."), "Back to apps");
     }
 
     void ShowApps()
@@ -317,14 +412,15 @@ public partial class MainWindow : Window
         LeftoverList.Visibility = BackupList.Visibility = Visibility.Collapsed;
         LeftoverList.ItemsSource = null;
         AppsView.Visibility = SearchTab.Visibility = Visibility.Visible;
-        ShowBackupsButton();
+        MenuButton.Visibility = Visibility.Visible;
     }
 
     void ShowFile_Click(object sender, RoutedEventArgs e) => ShowInExplorer(((Leftover)((FrameworkElement)sender).DataContext).Path);
 
     static void ShowInExplorer(string path) => Process.Start("explorer.exe", $"/select,\"{path}\"");
 
-    void ShowPrompt(string title, string text, string dismiss, string? goText = null, Action? onGo = null)
+    void ShowPrompt(string title, string text, string dismiss, string? goText = null, Action? onGo = null,
+        string? extraText = null, Action? onExtra = null, Action? back = null)
     {
         PromptTitle.Text = title;
         PromptText.Text = text;
@@ -333,8 +429,28 @@ public partial class MainWindow : Window
         PromptGo.Content = goText;
         PromptGo.Visibility = goText is null ? Visibility.Collapsed : Visibility.Visible;
         PromptGo.IsEnabled = onGo is not null;
-        go = onGo;
+        PromptExtra.Content = extraText;
+        PromptExtra.Visibility = extraText is null ? Visibility.Collapsed : Visibility.Visible;
+        (go, extra, this.back) = (onGo, onExtra, back);
         Motion.Slide(Prompt, 84, open: true);
+    }
+
+    void Extra_Click(object sender, RoutedEventArgs e) => extra?.Invoke();
+
+    void ShowError(string title, string text, string dismiss, Exception? error = null) =>
+        ShowPrompt(title, text, dismiss, extraText: "Copy details", onExtra: () => CopyDetails(error?.ToString()));
+
+    void CopyDetails(string? more) => PromptExtra.Content = Copy(Details($"{PromptTitle.Text}\r\n{PromptText.Text}\r\n{more}")) ? "Copied" : "Couldn't copy";
+
+    /// What to put in a bug report, without the user's name from their folder paths.
+    public static string Details(string text) =>
+        $"Buckoff {Version}, Windows {Environment.OSVersion.Version}\r\n{text}"
+            .Replace(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "%USERPROFILE%", StringComparison.OrdinalIgnoreCase);
+
+    static bool Copy(string text)
+    {
+        try { Clipboard.SetText(text); return true; }
+        catch (COMException) { return false; } // another program has the clipboard open
     }
 
     void Dismiss_Click(object sender, RoutedEventArgs e) => Dismiss();
@@ -342,9 +458,9 @@ public partial class MainWindow : Window
     void Dismiss()
     {
         if (removing) return;
-        if (BackupList.IsVisible && go is not null) // cancelled a restore
+        if (back is { } where)
         {
-            ShowBackups();
+            where();
             return;
         }
         go = null;

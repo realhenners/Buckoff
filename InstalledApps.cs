@@ -33,6 +33,8 @@ public sealed class InstalledApp : INotifyPropertyChanged
 
     public string SizeText => FormatSize(SizeKb);
     public string InstalledText => Installed?.ToString("d MMM yyyy") ?? "";
+    /// Buckoff's icon is the same green as the list, so its row needs a black tile behind it.
+    public bool IsBuckoff => IconSource is not null && Path.GetFileName(InstalledApps.ParseIcon(IconSource).Path).Equals("Buckoff.exe", StringComparison.OrdinalIgnoreCase);
     public string Initial => StringInfo.GetNextTextElement(Name).ToUpper();
 
     ImageSource? icon;
@@ -163,6 +165,20 @@ public static class InstalledApps
         {
             return null; // Missing or damaged icon files are common; the row shows an initial instead.
         }
+    }
+
+    /// The list as a CSV file, or as columns separated by tabs.
+    public static string Table(IEnumerable<InstalledApp> apps, bool csv)
+    {
+        string Cell(string text)
+        {
+            if (!csv) return text.Replace('\t', ' ').ReplaceLineEndings(" ");
+            // Spreadsheets run cells that start like a formula, and app names can be anything.
+            if (text.Length > 0 && "=+-@\t\r".Contains(text[0])) text = "'" + text;
+            return $"\"{text.Replace("\"", "\"\"")}\"";
+        }
+        var rows = apps.Select(a => new[] { a.Name, a.Publisher, a.Version, a.SizeText, a.Installed?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "" });
+        return string.Concat(rows.Prepend(["App", "Publisher", "Version", "Size", "Installed"]).Select(r => string.Join(csv ? ',' : '\t', r.Select(Cell)) + "\r\n"));
     }
 
     static string? MsiIcon(string id)

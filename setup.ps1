@@ -52,6 +52,7 @@ try {
     $size = (Get-ChildItem $target -Recurse -File | Measure-Object Length -Sum).Sum / 1KB
     @{
         DisplayName     = 'Buckoff'
+        Publisher       = 'Henners'
         DisplayVersion  = (Get-Item $exe).VersionInfo.FileVersion
         DisplayIcon     = $exe
         InstallLocation = $target
