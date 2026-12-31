@@ -698,6 +698,51 @@ public partial class MainWindow : Window
         await ShowLeftovers(OldApps);
     }
 
+    /// Runs a setup file and records what's new afterwards. The user says when it's done, because many setups hand over to another program or open the app at the end.
+    async void WatchItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (Busy) return;
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = "Choose the setup file to watch", Filter = "Setup files (*.exe, *.msi)|*.exe;*.msi" };
+        if (dialog.ShowDialog(this) != true) return;
+        var name = Path.GetFileName(dialog.FileName);
+        using var stop = running = new CancellationTokenSource();
+        List.Tag = "busy";
+        ShowPrompt($"Getting ready to watch {name}", "Noting what's on this PC now…", "Cancel");
+        try
+        {
+            var (before, had) = await Task.Run(() => (Leftovers.Here(), InstalledApps.Read(store: false)));
+            stop.Token.ThrowIfCancellationRequested();
+            Process.Start(new ProcessStartInfo(dialog.FileName) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(dialog.FileName) })?.Dispose();
+            var (title, text, button) = ($"Watching {name}", "Install it as usual and keep Buckoff open. Choose Done once it has finished.", "Done");
+            while (true)
+            {
+                var done = new TaskCompletionSource();
+                ShowPrompt(title, text, "Stop watching", button, () => done.TrySetResult());
+                await done.Task.WaitAsync(stop.Token);
+                ShowPrompt("Checking what's new", "This takes a few seconds.", "Stop watching");
+                var (after, has) = await Task.Run(() => (Leftovers.Here(), InstalledApps.Read(store: false)));
+                stop.Token.ThrowIfCancellationRequested();
+                if (Leftovers.Added(had, has) is { Count: > 0 } added)
+                {
+                    var count = Leftovers.Remember(added, before, after);
+                    ShowPrompt($"Recorded {string.Join(", ", added.Select(a => a.Name))}", count == 0 ? "It added nothing that Buckoff wouldn't find anyway."
+                        : $"{Things(count)} appeared. When you uninstall it, Buckoff lists what's still there.", "Close");
+                    break;
+                }
+                (title, text, button) = ("No new app yet", "If setup is still going, finish it first. Apps that don't go on Windows' list can't be recorded.", "Check again");
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { ShowPrompt($"{name} didn't start", "Windows needed permission, and it was declined.", "Close"); }
+        catch (Exception ex) { ShowError($"Couldn't watch {name}", ex.Message, "Close", ex); }
+        finally
+        {
+            running = null;
+            List.Tag = null;
+        }
+        await Reload();
+    }
+
     /// A line in the startup or extension list.
     sealed record Tool(string Name, string About, string Where, string State, string Action, object Item)
     {

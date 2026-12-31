@@ -21,6 +21,7 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 - **Force uninstalls** apps whose uninstaller is missing or broken, from the right-click menu. You see everything it found first.
 - **Handles Steam and Epic games.** Steam removes its own. For Epic games, Buckoff opens the launcher and notices when the game is gone.
 - **Finds leftovers** and tells you why each one is listed.
+- **Watches an install** and remembers what appeared, so it can list what's still there when you uninstall the app.
 - **Finds old leftovers** from apps you removed before you had Buckoff.
 - **Shows what starts with Windows**, and turns it on or off the way Task Manager does.
 - **Lists browser extensions** from Chrome, Edge, Brave, Vivaldi, Opera and Firefox, and takes you to the page that removes them.
@@ -32,9 +33,9 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 
 | Leftover | How it's matched | How to get it back |
 |---|---|---|
-| Folders | The app's install record, or its exact name | Backups, while it's still in the Recycle Bin |
-| Shortcuts | The app's exact name, or the game they start | Backups, while it's still in the Recycle Bin |
-| Registry keys | The app's exact name | Backups |
+| Folders | The app's install record, its exact name, or a watched install | Backups, while it's still in the Recycle Bin |
+| Shortcuts | The app's exact name, the game they start, or a watched install | Backups, while it's still in the Recycle Bin |
+| Registry keys | The app's exact name, or a watched install | Backups |
 | File associations | Open files with a program in the app's folder, and nothing else | Backups |
 | COM entries | Load a program from the app's folder | Backups |
 | Startup entries | Runs a program in the app's folder | Backups |
@@ -43,6 +44,15 @@ For 64-bit Windows. It's free, and nothing else needs installing first.
 | Firewall rules | Applies to a program in the app's folder | Backups, then restart Windows |
 
 To put things back, open **Menu**, then **Backups**, open one to see everything in it, and click **Restore**. Restoring overwrites any of those settings that changed since, but never replaces a file. Files can only come back until you empty the Recycle Bin. Backups are saved in `%LOCALAPPDATA%\Buckoff\Backups`, each with a note on restoring it by hand.
+
+### Watching an install
+
+Choose **Menu**, then **Watch an install**, and pick a setup file. Install the app as usual with Buckoff open, then choose **Done**. Buckoff compares the PC before and after, and remembers the new folders, shortcuts and registry keys. When you uninstall the app, whatever is still there joins the leftovers list.
+
+- Other programs can add things at the same moment, so these are marked "Appeared while the app was being installed". Check them before you tick them.
+- It looks at the usual places for programs and their data, two folders deep. Loose files, and changes inside folders that were already there, aren't recorded.
+- If setup restarts Windows or you close Buckoff before choosing Done, nothing is recorded.
+- The record stays on your PC, in `%LOCALAPPDATA%\Buckoff\Watched.json`.
 
 ### Old leftovers
 
@@ -113,6 +123,7 @@ powershell -STA -ExecutionPolicy Bypass -File tests\click.ps1 (Get-Item bin\Debu
 | `InstalledApps.cs` | Reads the list of installed apps |
 | `Uninstaller.cs` | Runs an app's uninstaller and waits for it |
 | `Leftovers.cs` | Finds what was left behind |
+| `Watch.cs` | Records what an install adds |
 | `StoreApps.cs` | Lists and removes Microsoft Store apps |
 | `Remover.cs` | Backs up, removes and restores what you ticked |
 | `Startup.cs` | Lists what starts with Windows and switches it on or off |

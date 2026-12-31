@@ -14,6 +14,8 @@ $types = 'HKCU:\Software\Classes'
 $cmd = "$env:SystemRoot\System32\cmd.exe"
 $settings = "$local\Buckoff\Settings.json"
 $kept = "$env:TEMP\buckoff-test-settings.json"
+$watched = "$local\Buckoff\Watched.json"
+$keptWatched = "$env:TEMP\buckoff-test-watched.json"
 $backups = "$local\Buckoff\Backups"
 $chrome = "$local\Google\Chrome\User Data\Default\Extensions\$('b' * 32)"
 $old = "$local\Buckoff Test Old"
@@ -31,15 +33,17 @@ function Test-App($name) { Test-Path "$list\Buckoff Test $name" }
 function Get-Mark($hive) { $value = (Get-Item "${hive}:\$marks" -ErrorAction SilentlyContinue); if ($value) { $state = $value.GetValue('Buckoff Test Start'); if ($state) { $state[0] } } }
 
 function Clear-Fakes {
-    foreach ($name in 'Normal', 'Stuck', 'Gone', 'One', 'Two', 'Window') { Remove-Item "$list\Buckoff Test $name" -Recurse -ErrorAction SilentlyContinue }
-    foreach ($path in "$local\Buckoff Test Normal", "$local\Buckoff Test Stuck", $old, "$env:TEMP\Buckoff Test Window", 'HKCU:\Software\Buckoff Test Normal', "$types\BuckoffTest.Old") { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
+    foreach ($name in 'Normal', 'Stuck', 'Gone', 'One', 'Two', 'Window', 'Watched') { Remove-Item "$list\Buckoff Test $name" -Recurse -ErrorAction SilentlyContinue }
+    foreach ($path in "$local\Buckoff Test Normal", "$local\Buckoff Test Stuck", $old, "$env:TEMP\Buckoff Test Window", "$local\Zebra Notes", "$local\Zebra Kept", 'HKCU:\Software\Zebra Notes', 'HKCU:\Software\Buckoff Test Normal', "$types\BuckoffTest.Old") { Remove-Item $path -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($key in "HKCU:\$run", "HKCU:\$marks") { Remove-ItemProperty $key 'Buckoff Test Start' -ErrorAction SilentlyContinue }
 }
 
 # What was here before is never touched.
 $before = @(Get-ChildItem $backups -ErrorAction SilentlyContinue).Name
 if (Test-Path $kept) { throw "An earlier run left your settings in $kept. Put that file back as $settings first." }
+if (Test-Path $keptWatched) { throw "An earlier run left your watched installs in $keptWatched. Put that file back as $watched first." }
 if (Test-Path $settings) { Copy-Item $settings $kept }
+if (Test-Path $watched) { Copy-Item $watched $keptWatched }
 [void](New-Item (Split-Path $settings) -ItemType Directory -Force)
 Set-Content $settings '{}' # like a first start
 try {
@@ -157,6 +161,33 @@ try {
     Check 'uninstalls two apps in a row' (-not (Test-App One) -and -not (Test-App Two))
     Press PromptDismiss 'Close'
 
+    # The "setup" only prints a name. What an install would add is added here, under names that have nothing to do with the app's.
+    New-Folder "$local\Zebra Kept"
+    Open-Menu 'Watch an install'
+    Choose-File "$env:SystemRoot\System32\whoami.exe"
+    Wait-Bar '^Watching whoami.exe$' 30
+    Press PromptGo 'Done'
+    Wait-Bar '^No new app yet$' 30
+    New-Folder "$local\Zebra Notes"
+    [void](New-Item 'HKCU:\Software\Zebra Notes\Inside' -Force)
+    New-App Watched @{ UninstallString = (Remove-Entry Watched) }
+    Press PromptGo 'Check again'
+    Wait-Bar '^Recorded .*Buckoff Test Watched' 30
+    Check 'records what an install adds' ((Get-Content $watched -Raw) -match 'Zebra Notes' -and (Get-Content $watched -Raw) -notmatch 'Zebra Kept')
+    Press PromptDismiss 'Close'
+    Click-Row List 'Buckoff Test Watched' 'Uninstall'
+    Press PromptGo 'Uninstall'
+    Wait-Bar 'behind'
+    $rows = @(Get-Rows LeftoverList | ForEach-Object { $_.Current.Name })
+    Check 'lists it after uninstalling, and nothing older' ($rows -contains "Folder $local\Zebra Notes" -and $rows -contains 'Registry key HKCU\Software\Zebra Notes' -and -not ($rows -match 'Inside|Zebra Kept'))
+    Check 'still ticks nothing by itself' ((Get-Text PromptGo) -eq 'Remove')
+    Set-Tick "Folder $local\Zebra Notes"
+    Set-Tick 'Registry key HKCU\Software\Zebra Notes'
+    Press PromptGo 'Remove 2'
+    Wait-Bar '^Removed 2 things$'
+    Check 'removes what the install added' (-not (Test-Path "$local\Zebra Notes") -and -not (Test-Path 'HKCU:\Software\Zebra Notes') -and (Test-Path "$local\Zebra Kept"))
+    Press PromptDismiss ($(if ((Get-Text PromptDismiss) -eq 'Close') { 'Close' } else { 'Back to apps' }))
+
     Open-Menu 'Startup apps'
     Wait-Bar 'startup apps? (is|are) on$'
     foreach ($hive in @('HKCU') + @(if ($github) { 'HKLM' })) {
@@ -229,4 +260,5 @@ finally {
     Clear-Fakes
     Get-ChildItem $backups -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin $before -and $_.Name -match '^(Buckoff Test|Old apps) ' } | Remove-Item -Recurse
     if (Test-Path $kept) { Move-Item $kept $settings -Force } else { Remove-Item $settings -ErrorAction SilentlyContinue }
+    if (Test-Path $keptWatched) { Move-Item $keptWatched $watched -Force } else { Remove-Item $watched -ErrorAction SilentlyContinue }
 }

@@ -47,6 +47,22 @@ static class SelfCheck
         Equal(null, Leftovers.AppOf(@"C:\Windows\explorer.exe", installed)?.Name);
         Equal(null, Leftovers.AppOf(@"D:\Steamy\x.exe", installed)?.Name);
 
+        // Watching an install: shared names are never recorded, and another app's things are never offered.
+        Equal(@"Foo|Foo\Bar|Pub", string.Join('|', Leftovers.TwoDeep(["Foo", "Microsoft", "Windows Kits", "Temp", "Buckoff", "Pub"], t => t == "Foo" ? ["Bar", "Cache"] : t == "Microsoft" ? ["New"] : [])));
+        var rest = new List<InstalledApp> { new() { Name = "Other 2.0", Publisher = "Pub Inc.", InstallLocation = @"C:\Program Files\Elsewhere", Hive = default, View = default, Id = "o" } };
+        var claimed = Leftovers.Claimed(rest);
+        Equal(true, claimed(@"HKCU\Software\Pub"));
+        Equal(false, claimed(@"HKCU\Software\Pub\Foo"));
+        Equal(true, claimed(@"HKCU\Software\Pub\Other"));
+        Equal(true, claimed(@"C:\ProgramData\Other\logs"));
+        Equal(true, claimed(@"C:\Program Files\Elsewhere\bin"));
+        Equal(true, claimed(@"C:\Start\Other.lnk"));
+        Equal(false, claimed(@"C:\Start\Foo.lnk"));
+        InstalledApp Ver(string id, string version) => new() { Name = id, Version = version, Hive = default, View = default, Id = id };
+        Equal("b", string.Join('|', Leftovers.Added([Ver("a", "1")], [Ver("a", "2"), Ver("b", "1")])));
+        Equal("a", string.Join('|', Leftovers.Added([Ver("a", "1"), Ver("b", "1")], [Ver("a", "2"), Ver("b", "1")])));
+        Equal("", string.Join('|', Leftovers.Added([Ver("a", "1")], [Ver("a", "1")])));
+
         // Only looks. Several real rules at once, and one that doesn't exist.
         using (var rules = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(Leftovers.FirewallKey))
         {

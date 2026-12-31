@@ -11,6 +11,8 @@ public static class Win {
     [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] public static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int t, uint f);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string l);
+    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(Point p);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
     public static uint At(int x, int y) { uint o; GetWindowThreadProcessId(WindowFromPoint(new Point { X = x, Y = y }), out o); return o; }
@@ -87,6 +89,13 @@ function Open-Menu($name) {
     } 5
     if (-not $found) { throw "No '$name' in the menu." }
     Click $script:item
+}
+# Fills in Windows' own window for opening a file. It doesn't offer screen readers' clicks here, so it gets plain messages.
+function Choose-File($path) {
+    function Get-Piece($id, $class) { $script:window.FindFirst('Descendants', (New-Object Windows.Automation.AndCondition((Where-Is $ui::AutomationIdProperty $id), (Where-Is $ui::ClassNameProperty $class)))) }
+    if (-not (Wait-For { (Get-Piece '1148' 'Edit') -and (Get-Piece '1' 'Button') } 15)) { throw 'The window for choosing a file never opened.' }
+    [void][Win]::SendMessage([IntPtr](Get-Piece '1148' 'Edit').Current.NativeWindowHandle, 0xC, [IntPtr]::Zero, $path) # WM_SETTEXT
+    [void][Win]::PostMessage([IntPtr](Get-Piece '1' 'Button').Current.NativeWindowHandle, 0xF5, [IntPtr]::Zero, [IntPtr]::Zero) # BM_CLICK
 }
 function Find-Text($text) {
     (Get-Part Search).GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue($text)

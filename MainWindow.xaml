@@ -461,6 +461,7 @@
                     HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-12,3" Click="Menu_Click">
                 <Button.ContextMenu>
                     <ContextMenu x:Name="MainMenu" Style="{StaticResource Menu}" Placement="Bottom">
+                        <MenuItem Header="_Watch an install" Click="WatchItem_Click" />
                         <MenuItem Header="_Startup apps" Click="StartupItem_Click" />
                         <MenuItem Header="B_rowser extensions" Click="ExtensionsItem_Click" />
                         <MenuItem Header="_Old leftovers" Click="OldItem_Click" />

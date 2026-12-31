@@ -2,6 +2,7 @@
 
 ## Not released yet
 
+- Added Watch an install: Buckoff remembers what appeared while you installed an app, and lists what's still there when you uninstall it
 - Fixed the crosshair not recognising an app that was started through a shortened path like `PROGRA~1`
 
 ## 1.5.0 (31 December 2026)

@@ -37,6 +37,13 @@ public sealed record PathParts(string Start, string End)
 /// Matches exact names and recorded paths, and skips whatever another app still uses.
 public static partial class Leftovers
 {
+    static readonly (RegistryHive Hive, RegistryView View, string Path, string Label)[] SoftwareKeys =
+    [
+        (RegistryHive.CurrentUser, RegistryView.Registry64, "Software", @"HKCU\Software"),
+        (RegistryHive.LocalMachine, RegistryView.Registry64, "SOFTWARE", @"HKLM\SOFTWARE"),
+        (RegistryHive.LocalMachine, RegistryView.Registry32, "SOFTWARE", @"HKLM\SOFTWARE\WOW6432Node"),
+    ];
+
     /// With `force`, the app is still installed: its entry in Windows' list is included too.
     public static List<Leftover> Find(InstalledApp app, IEnumerable<InstalledApp> installed, bool sizes = true, bool force = false)
     {
@@ -66,8 +73,13 @@ public static partial class Leftovers
             foreach (var (path, why) in match.In(Folders(root), name => Folders(Path.Combine(root, name))))
                 AddFolder(Path.Combine(root, path), why);
 
+        const string Appeared = "Appeared while the app was being installed";
+        var watched = FromInstall(app, others);
+        var watchedFolders = watched.Where(w => w.Kind == "Folder" && Free(w.Path)).Select(w => w.Path).ToList();
+        foreach (var path in watchedFolders) AddFolder(path, Appeared);
+
         // Everything below is matched by the program it runs, never by name.
-        var owned = homes.Concat(found.Where(f => f.Kind == "Folder").Select(f => f.Path)).ToList();
+        var owned = homes.Concat(watchedFolders).Concat(found.Where(f => f.Kind == "Folder").Select(f => f.Path)).ToList();
         if (force && HasDriver(owned)) throw new InvalidOperationException("It has a driver in its folder, and removing that by force could stop Windows from starting.");
 
         foreach (var root in ShortcutRoots())
@@ -82,12 +94,7 @@ public static partial class Leftovers
                         found.Add(new("Shortcut", file, "Starts the game"));
         }
 
-        foreach (var (hive, view, path, label) in new[]
-        {
-            (RegistryHive.CurrentUser, RegistryView.Registry64, "Software", @"HKCU\Software"),
-            (RegistryHive.LocalMachine, RegistryView.Registry64, "SOFTWARE", @"HKLM\SOFTWARE"),
-            (RegistryHive.LocalMachine, RegistryView.Registry32, "SOFTWARE", @"HKLM\SOFTWARE\WOW6432Node"),
-        })
+        foreach (var (hive, view, path, label) in SoftwareKeys)
         {
             using var root = RegistryKey.OpenBaseKey(hive, view);
             using var software = root.OpenSubKey(path);
@@ -101,15 +108,21 @@ public static partial class Leftovers
                     found.Add(new("Startup entry", $@"{label}\Microsoft\Windows\CurrentVersion\Run\{name}", "Starts a program from the app's folder"));
         }
 
+        // Only what is still there, and what Buckoff would record today.
+        if (watched.Count > 0)
+            found.AddRange(watched.Where(w => w.Kind != "Folder").Intersect(Here()).Select(w => new Leftover(w.Kind, w.Path, Appeared)));
+
         found.AddRange(Classes(owned));
         found.AddRange(Services(owned));
         found.AddRange(Tasks(owned));
         found.AddRange(FirewallRules(owned));
 
-        // A folder already covers everything inside it.
+        // A folder or key already covers everything inside it.
         var folders = found.Where(f => f.Kind == "Folder").Select(f => f.Path).ToList();
+        var keys = found.Where(f => f.Kind == "Registry key").Select(f => f.Path).ToList();
         return [.. found
             .Where(f => !f.OnDisk || !folders.Any(p => !p.Equals(f.Path, StringComparison.OrdinalIgnoreCase) && IsInside(f.Path, p)))
+            .Where(f => f.Kind != "Registry key" || !keys.Any(p => !p.Equals(f.Path, StringComparison.OrdinalIgnoreCase) && IsInside(f.Path, p)))
             .DistinctBy(f => (f.Kind, (f.Id ?? f.Path).ToLowerInvariant()))
             .Select(f => sizes && f.Kind == "Folder" ? f with { SizeKb = SizeOf(f.Path) } : f)];
     }
