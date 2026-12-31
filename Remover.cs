@@ -282,10 +282,31 @@ public static partial class Remover
 
     static bool DeleteTask(string path) => Exec("schtasks.exe", "/delete", "/tn", path, "/f").Code == 0;
 
-    // Goes through Windows' firewall commands because the firewall ignores direct registry edits until a restart.
-    static bool RemoveFirewallRules(List<string> ids) => PowerShell(
-        "$ErrorActionPreference='Stop'; $env:BUCKOFF_INPUT -split \"`n\" | ForEach-Object { Remove-NetFirewallRule -Name ([WildcardPattern]::Escape($_)) }",
-        string.Join('\n', ids)).Code == 0;
+    // Asks the firewall itself, because it ignores direct registry edits until a restart.
+    static bool RemoveFirewallRules(List<string> ids)
+    {
+        var ok = true;
+        foreach (var id in ids)
+        {
+            try
+            {
+                if (FirewallRule(id) is { } rule) rule.Delete_();
+                else ok = false;
+            }
+            catch (COMException) { ok = false; }
+        }
+        return ok;
+    }
+
+    /// Windows' own record of a firewall rule. Found by ID, because different rules often share a name.
+    public static dynamic? FirewallRule(string id)
+    {
+        dynamic locator = Activator.CreateInstance(Type.GetTypeFromProgID("WbemScripting.SWbemLocator")!)!;
+        var firewall = locator.ConnectServer(".", @"root\StandardCimv2");
+        foreach (var rule in firewall.ExecQuery($"SELECT * FROM MSFT_NetFirewallRule WHERE InstanceID='{id.Replace(@"\", @"\\").Replace("'", @"\'")}'"))
+            if ((string)rule.InstanceID == id) return rule;
+        return null;
+    }
 
     /// Input travels in an environment variable, so it can never be read as a command.
     public static (int Code, string Output) PowerShell(string script, string input = "")

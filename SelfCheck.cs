@@ -44,6 +44,12 @@ static class SelfCheck
         Equal(null, Leftovers.AppOf(@"C:\Windows\explorer.exe", installed)?.Name);
         Equal(null, Leftovers.AppOf(@"D:\Steamy\x.exe", installed)?.Name);
 
+        // Only looks: a real rule, with a path in its ID if there is one, because those need escaping.
+        using (var rules = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(Leftovers.FirewallKey))
+            if (rules?.GetValueNames().Where(n => rules.GetValue(n) is string r && r.Contains("|App=")).OrderByDescending(n => n.Contains('\\')).FirstOrDefault() is { } known)
+                Equal(known, (string?)Remover.FirewallRule(known)?.InstanceID);
+        Equal(true, Remover.FirewallRule(@"Buckoff 'no' such\rule") is null);
+
         var id = new string('a', 32);
         var profile = Directory.CreateTempSubdirectory("buckoff-check-").FullName;
         try
