@@ -64,7 +64,7 @@ Windows may warn you that the publisher is unknown, because Buckoff isn't code s
 
 Buckoff asks whether it may look for updates, and never checks before you say yes. If you do, it asks GitHub for the newest version at most once a day. Nothing about you or your apps is sent. You can also check from the menu.
 
-Every update has to be signed with a key that isn't kept on GitHub. Buckoff refuses anything that isn't, or that was changed afterwards.
+When there's a new version, click **Update**. Buckoff downloads the installer from this page's releases, Windows asks for permission, and Buckoff opens again when it's done. The portable copy links you to the download instead.
 
 See the [changelog](CHANGELOG.md) for what's new.
 
@@ -96,19 +96,17 @@ dotnet run -- --scan    # list what would match for every installed app; changes
 | `Sizes.cs` | Works out sizes Windows doesn't record |
 | `InUse.cs` | Finds which programs have files open |
 | `Settings.cs` | Remembers the window's size, sorting and update choice |
-| `Updates.cs` | Finds, checks and downloads updates |
+| `Updates.cs` | Finds and downloads updates |
 | `Motion.cs` | Animations |
 | `MainWindow.xaml` | The window and its styling |
 | `installer/` | The installer and Buckoff's own uninstaller |
 | `package.ps1` | Builds everything a release needs |
-| `sign.ps1` | Signs a release for the updater |
 
 ### Making a release
 
 1. Set the version in `Buckoff.csproj`, then push a tag such as `v1.3.0`. GitHub builds a draft release.
 2. Download its `Buckoff-Setup` file and test it.
-3. Run `sign.ps1 -Setup <that file>` on the PC that has the signing key, and add the `update.json` it makes to the draft.
-4. Publish the draft.
+3. Publish the draft.
 
 ## Not supported yet
 

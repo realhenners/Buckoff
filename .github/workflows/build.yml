@@ -49,5 +49,4 @@ jobs:
           $built = ([xml](Get-Content Buckoff.csproj)).SelectSingleNode('//Version').InnerText
           if ($built -ne $version) { throw "The tag says $version but Buckoff.csproj says $built." }
           .\package.ps1
-          # The updater ignores this release until update.json is added: see "Making a release" in the README.
           gh release create $env:TAG "dist\Buckoff-Setup-$version.exe" "dist\Buckoff-$version-portable.zip" --draft --verify-tag --title "Buckoff $version" --generate-notes

@@ -1,7 +1,6 @@
 #if DEBUG
 using System.IO;
 using System.Net.Http;
-using System.Security.Cryptography;
 
 namespace Buckoff;
 
@@ -37,7 +36,17 @@ static class SelfCheck
         var rundll = Path.Combine(Environment.SystemDirectory, "rundll32.exe");
         Command((rundll, "x.dll,Un"), "RunDll32 x.dll,Un", rundll);
 
-        Task.Run(UpdatesAreSafe).GetAwaiter().GetResult();
+        Task.Run(DownloadsUpdate).GetAwaiter().GetResult();
+        const string tag = "https://github.com/realhenners/Buckoff/releases/tag/v";
+        Equal(new Version(1, 10, 0), Updates.Newer(tag + "1.10.0", new(1, 3, 0, 0)));
+        Equal(null, Updates.Newer(tag + "1.3.0", new(1, 3, 0, 0)));
+        Equal(null, Updates.Newer(tag + "1.2.1", new(1, 3, 0, 0)));
+        foreach (var bad in new[] { null, "https://example.com/v9.9.9", tag + "9/../x" })
+        {
+            var refused = false;
+            try { Updates.Newer(bad, new(1, 3, 0, 0)); } catch (HttpRequestException) { refused = true; }
+            Equal(true, refused);
+        }
 
         // "Modify" must never uninstall.
         Equal(("", ""), InstalledApps.ChangeCommands("{A}", false, "MsiExec.exe /X{A}", false, false));
@@ -127,53 +136,24 @@ static class SelfCheck
         Equal(true, new Backup("", default, [["Registry key", "a"], ["Service", "b"]], []).NeedsRestart);
     }
 
-    sealed class FakeWeb(Func<string, byte[]?> answer) : HttpMessageHandler
+    sealed class FakeWeb(string address, byte[] body) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop) =>
-            Task.FromResult(answer(request.RequestUri!.AbsoluteUri) is { } body ? new HttpResponseMessage { Content = new ByteArrayContent(body) } : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+            Task.FromResult(request.RequestUri!.AbsoluteUri == address ? new HttpResponseMessage { Content = new ByteArrayContent(body) } : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
     }
 
-    static async Task UpdatesAreSafe()
+    static async Task DownloadsUpdate()
     {
-        using var maker = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-        var key = Convert.ToBase64String(maker.ExportSubjectPublicKeyInfo());
-        var setup = new byte[300_000];
-        Updates.Update Make(string version, ECDsa signer)
-        {
-            var unsigned = new Updates.Update(version, Convert.ToHexString(SHA256.HashData(setup)).ToLowerInvariant(), "");
-            return unsigned with { Signature = Convert.ToBase64String(signer.SignData(unsigned.Signed, HashAlgorithmName.SHA256)) };
-        }
-        string Try(Updates.Update update, string with)
-        {
-            try { return Updates.Read(System.Text.Json.JsonSerializer.Serialize(update), new(1, 3, 0, 0), with)?.Version ?? "none"; }
-            catch (CryptographicException) { return "refused"; }
-        }
-        var good = Make("1.4.0", maker);
-        Equal("1.4.0", Try(good, key));
-        Equal("none", Try(Make("1.3.0", maker), key));
-        Equal("none", Try(Make("1.2.9", maker), key));
-        Equal("refused", Try(good with { Version = "1.5.0" }, key));
-        Equal("refused", Try(good with { Sha256 = new string('0', 64) }, key));
-        Equal("refused", Try(good with { Signature = "x" }, key));
-        Equal("refused", Try(Make("1.4.0/../../x", maker), key));
-        using (var stranger = ECDsa.Create(ECCurve.NamedCurves.nistP256)) Equal("refused", Try(Make("1.4.0", stranger), key));
-        Equal("refused", Try(good, ""));
-
-        const string releases = "https://github.com/realhenners/Buckoff/releases/";
-        async Task<string> Fetch(byte[] served)
-        {
-            using var web = new HttpClient(new FakeWeb(url => url == releases + "download/v1.4.0/Buckoff-Setup-1.4.0.exe" ? served
-                : url == releases + "latest/download/update.json" ? System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(good) : null));
-            var update = (await Updates.Check(new(1, 3, 0, 0), web, key))!;
-            var used = "";
-            try { await Updates.Download(update, _ => { }, file => used = Path.GetFileName(file) + new FileInfo(file).Length, default, web); }
-            catch (CryptographicException) { used += "refused"; }
-            return used;
-        }
-        Equal("Buckoff-Setup-1.4.0.exe300000", await Fetch(setup));
-        Equal("refused", await Fetch([.. setup, 1]));
-        using var empty = new HttpClient(new FakeWeb(_ => null));
-        Equal(null, await Updates.Check(new(1, 3, 0, 0), empty, key));
+        using var web = new HttpClient(new FakeWeb("https://github.com/realhenners/Buckoff/releases/download/v1.4.0/Buckoff-Setup-1.4.0.exe", new byte[300_000]));
+        var progress = 0.0;
+        var setup = await Updates.Download(new(1, 4, 0), part => progress = part, default, web);
+        Equal("Buckoff-Setup-1.4.0.exe", Path.GetFileName(setup));
+        Equal(300_000L, new FileInfo(setup).Length);
+        Equal(1.0, progress);
+        Directory.Delete(Path.GetDirectoryName(setup)!, true);
+        var failed = false;
+        try { await Updates.Download(new(1, 5, 0), _ => { }, default, web); } catch (HttpRequestException) { failed = true; }
+        Equal(true, failed);
     }
 
     static void Listed(bool expected, params (string Key, object Value)[] values) =>

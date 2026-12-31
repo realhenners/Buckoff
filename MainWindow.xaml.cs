@@ -3,7 +3,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Security.Cryptography;
 using System.Text;
 using System.Windows;
 using System.Windows.Controls;
@@ -101,10 +100,10 @@ public partial class MainWindow : Window
         await Reload(store: false); // Store apps take a moment longer
         await Reload();
         _ = Task.Run(Updates.CleanUp);
-        if (Updates.PublicKey == "" || Busy || Prompt.IsVisible) return;
+        if (Busy || Prompt.IsVisible) return;
         if (settings.CheckUpdates is null)
             ShowPrompt("Look for updates when Buckoff opens?", "Once a day at most, it asks GitHub for the newest version. Nothing about you or your apps is sent.", "No thanks",
-                "Yes", () => { SetAutoUpdate(true); Dismiss(); CheckForUpdate(quiet: true); }, back: () => { SetAutoUpdate(false); back = null; Dismiss(); });
+                "Yes", () => { SetAutoUpdate(true); back = null; Dismiss(); CheckForUpdate(quiet: true); }, back: () => { SetAutoUpdate(false); back = null; Dismiss(); });
         else if (settings.CheckUpdates is true && DateTime.Now - settings.LastCheck > TimeSpan.FromDays(1)) CheckForUpdate(quiet: true);
     }
 
@@ -117,7 +116,7 @@ public partial class MainWindow : Window
     void Update_Click(object sender, RoutedEventArgs e) => CheckForUpdate(quiet: false);
     void AutoUpdate_Click(object sender, RoutedEventArgs e) => SetAutoUpdate(settings.CheckUpdates is not true);
 
-    /// Quiet means the user didn't ask, so only good news and warnings are worth showing.
+    /// Quiet means the user didn't ask, so only a new version is worth showing.
     async void CheckForUpdate(bool quiet)
     {
         if (!quiet) ShowPrompt("Checking for updates", "Asking GitHub for the newest version.", "Close");
@@ -127,28 +126,25 @@ public partial class MainWindow : Window
             settings = settings with { LastCheck = DateTime.Now };
             if (Busy || quiet && Prompt.IsVisible) return;
             if (update is not null)
-                ShowPrompt($"Buckoff {update.Version} is available", $"You have {Version}." + (Updates.CanInstall ? "" : " This copy isn't installed, so you'll need to download it."), "Later",
-                    Updates.CanInstall ? "Update" : "Download", Updates.CanInstall ? () => InstallUpdate(update) : () => Open(update.Notes), "What's new", () => Open(update.Notes));
+                ShowPrompt($"Buckoff {update} is available", $"You have {Version}." + (Updates.CanInstall ? "" : " This copy isn't installed, so you'll need to download it."), "Later",
+                    Updates.CanInstall ? "Update" : "Download", Updates.CanInstall ? () => InstallUpdate(update) : () => Open(Updates.Page(update)), "What's new", () => Open(Updates.Page(update)));
             else if (!quiet) ShowPrompt("Buckoff is up to date", $"You have {Version}.", "Close");
         }
-        catch (CryptographicException ex) when (!Busy) { ShowError("Buckoff ignored an update", ex.Message, "Close", ex); }
         catch (Exception ex)
         {
             if (!quiet && !Busy) ShowError("Couldn't check for updates", ex is OperationCanceledException ? "GitHub took too long to answer." : ex.Message, "Close", ex);
         }
     }
 
-    async void InstallUpdate(Updates.Update update)
+    async void InstallUpdate(Version update)
     {
         if (Busy) return;
         using var stop = running = new CancellationTokenSource();
-        ShowPrompt($"Downloading Buckoff {update.Version}", "Buckoff closes and opens again once it's ready. Windows will ask for permission.", "Cancel");
+        ShowPrompt($"Downloading Buckoff {update}", "Buckoff closes and opens again once it's ready. Windows will ask for permission.", "Cancel");
         try
         {
-            var started = false;
-            await Updates.Download(update, part => PromptText.Text = $"{part:P0}. Buckoff closes and opens again once it's ready.",
-                file => started = Process.Start(new ProcessStartInfo(file, "/S /open") { UseShellExecute = true }) is not null, stop.Token);
-            if (started) Close();
+            var setup = await Updates.Download(update, part => PromptText.Text = $"{part:P0}. Buckoff closes and opens again once it's ready.", stop.Token);
+            if (Process.Start(new ProcessStartInfo(setup, "/S /open") { UseShellExecute = true }) is not null) Close();
         }
         catch (OperationCanceledException) { }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { ShowPrompt("Buckoff wasn't updated", "Windows needed permission, and it was declined.", "Close"); }
@@ -513,7 +509,6 @@ public partial class MainWindow : Window
     void Menu_Click(object sender, RoutedEventArgs e)
     {
         if (Busy) return;
-        UpdateItem.IsEnabled = AutoUpdateItem.IsEnabled = Updates.PublicKey != "";
         AutoUpdateItem.Header = $"Check a_utomatically: {(settings.CheckUpdates is true ? "on" : "off")}";
         BackupsItem.IsEnabled = Remover.Backups().Count > 0;
         MainMenu.PlacementTarget = MenuButton;

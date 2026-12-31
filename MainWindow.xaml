@@ -422,7 +422,7 @@
                     <ContextMenu x:Name="MainMenu" Style="{StaticResource Menu}" Placement="Bottom">
                         <MenuItem x:Name="BackupsItem" Header="_Backups" Click="Backups_Click" />
                         <MenuItem Header="_Export this list" Click="Export_Click" />
-                        <MenuItem x:Name="UpdateItem" Header="Check for _updates" Click="Update_Click" />
+                        <MenuItem Header="Check for _updates" Click="Update_Click" />
                         <MenuItem x:Name="AutoUpdateItem" Click="AutoUpdate_Click" />
                         <MenuItem Header="_About Buckoff" Click="About_Click" />
                     </ContextMenu>
