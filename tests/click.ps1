@@ -63,7 +63,7 @@ try {
         [void](New-Item 'HKLM:\SOFTWARE\Buckoff Test Normal' -Force)
         New-NetFirewallRule -DisplayName 'Buckoff Test Rule' -Program "$local\Buckoff Test Normal\a.exe" | Out-Null
         sc.exe create BuckoffTest binPath= "$local\Buckoff Test Normal\service.exe" | Out-Null
-        schtasks.exe /create /tn 'Buckoff Test Task' /tr "'$local\Buckoff Test Normal\task.exe'" /sc once /st 00:00 /f 2>$null | Out-Null
+        Register-ScheduledTask 'Buckoff Test Task' -Action (New-ScheduledTaskAction -Execute "$local\Buckoff Test Normal\task.exe") | Out-Null
         Set-ItemProperty "HKLM:\$run" 'Buckoff Test Start' "$cmd /c rem everyone"
         [void](New-Item "$chrome\1.0_0" -ItemType Directory -Force)
         Set-Content "$chrome\1.0_0\manifest.json" '{"name":"Buckoff Test Extension","version":"1.0","manifest_version":3}'
