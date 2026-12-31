@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 (not released yet)
+## 1.4.0 (31 December 2026)
 
 - Added Force uninstall, for apps whose uninstaller is missing or broken. It shows everything first and can be undone
 - Restore now puts files back too, not only settings
