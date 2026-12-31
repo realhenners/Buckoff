@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.3.0 (not released yet)
+
+- Says which program to close when leftover files are in use
+- Added Copy details to error messages, with your user folder taken out
+- Added a right-click menu for apps: uninstall, open install folder, search the web, copy name
+- Added Select all for leftovers, which asks first
+- Added a menu with Backups, Export this list (CSV or text) and About
+- Remembers the window's size and how the list was sorted
+- Fixed Buckoff's own icon and publisher in the list
+
 ## 1.2.1 (31 December 2026)
 
 First public release.
