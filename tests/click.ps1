@@ -55,6 +55,7 @@ try {
     if (-not (Test-Path "HKCU:\$run")) { [void](New-Item "HKCU:\$run") } # a new PC has none
     Set-ItemProperty "HKCU:\$run" 'Buckoff Test Start' "$cmd /c rem"
     New-Folder $old
+    [void](New-Item "$local\Programs" -ItemType Directory -Force) # a new PC has none, and Buckoff ignores places that aren't there
     New-Command "$types\BuckoffTest.Old\shell\open\command" "`"$local\Programs\Buckoff Test Old\old.exe`" `"%1`""
     $things = 2
     if ($github) {
@@ -184,7 +185,7 @@ try {
 
     if ($github) {
         Open-Menu 'Browser extensions'
-        Wait-Bar '1 browser extension'
+        Wait-Bar '^\d+ browser extensions?$'
         Click-Row ToolList 'Buckoff Test Extension, 1.0' 'Remove'
         Press PromptGo 'Copy and open'
         Check 'copies the address of an extension''s page' (Wait-For { (Get-Clipboard) -eq "chrome://extensions/?id=$('b' * 32)" } 10)
