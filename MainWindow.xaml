@@ -131,6 +131,8 @@
         </Style>
 
         <Style TargetType="DataGridCell">
+            <!-- Otherwise Windows makes a selected row's text black, on black, once another window has focus -->
+            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
             <Setter Property="Template">
                 <Setter.Value>

@@ -390,7 +390,7 @@ public partial class MainWindow : Window
     void ShowCount()
     {
         var shown = List.Items.Count;
-        Summary.Text = shown == apps.Count ? $"{shown} apps installed" : $"{shown} of {apps.Count} apps";
+        Summary.Text = shown == apps.Count ? $"{shown} {(shown == 1 ? "app" : "apps")} installed" : $"{shown} of {apps.Count} apps";
         Message.Text = shown > 0 ? "" : apps.Count == 0 ? "No installed apps found." : $"No app or publisher matches “{Search.Text.Trim()}”.";
     }
 
