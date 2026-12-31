@@ -1,0 +1,58 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - run: dotnet build -c Debug -warnaserror
+      - name: Run the self-checks
+        shell: pwsh
+        run: |
+          # Buckoff is a window app, so the shell wouldn't wait for it by itself.
+          $check = Start-Process (Get-Item bin\Debug\*\Buckoff.exe) --check -Wait -PassThru -NoNewWindow
+          exit $check.ExitCode
+
+  # Pushing a tag like v1.3.0 makes a draft release. Publishing it stays a manual step.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+      - name: Build the zip and draft the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = $env:TAG.Substring(1)
+          $built = ([xml](Get-Content Buckoff.csproj)).SelectSingleNode('//Version').InnerText
+          if ($built -ne $version) { throw "The tag says $version but Buckoff.csproj says $built." }
+          $name = "Buckoff-$version"
+          dotnet publish -c Release -r win-x64 --self-contained true "-p:PublishDir=$PWD\out\$name\"
+          # .NET is included, so its licences have to be too.
+          $dotnet = Split-Path (Get-Command dotnet).Source
+          Copy-Item "$dotnet\LICENSE.txt" "out\$name\DOTNET-LICENSE.txt"
+          Copy-Item "$dotnet\ThirdPartyNotices.txt" "out\$name\DOTNET-ThirdPartyNotices.txt"
+          Compress-Archive "out\$name" "out\$name-win-x64.zip"
+          gh release create $env:TAG "out\$name-win-x64.zip" --draft --verify-tag --title "Buckoff $version" --generate-notes

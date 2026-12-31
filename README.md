@@ -2,6 +2,10 @@
 
 Buckoff runs an app's own uninstaller, then shows you the folders, registry keys, services and other bits it left behind. You tick what goes.
 
+### [Download Buckoff for Windows](https://github.com/realhenners/Buckoff/releases/latest)
+
+For 64-bit Windows. It's free, and nothing else needs installing first.
+
 > [!WARNING]
 > **Early version.** Buckoff can remove files and Windows settings. Removing and restoring every kind of setting listed below, and removing a Microsoft Store app, has been tested in Windows Sandbox. Only a couple of real apps have been tested from start to finish, so try it on something unimportant first.
 
@@ -43,7 +47,23 @@ Windows removes these itself and **permanently deletes what the app saved on you
 
 It would rather miss a leftover than list something that isn't one. **Do check the list, though:** leftovers can include your saves, settings and files.
 
-## Build and install
+## Install
+
+1. [Download the zip](https://github.com/realhenners/Buckoff/releases/latest), right-click it and choose **Extract All**.
+2. Open the extracted folder that has `setup.ps1` in it, right-click an empty area and choose **Open in Terminal**.
+3. Run this and approve the Windows prompt:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1
+```
+
+This installs Buckoff to Program Files and adds a Start menu shortcut. To try it without installing, open `Buckoff.exe` in that folder. To remove Buckoff, uninstall it like any other app.
+
+Windows may warn you that the publisher is unknown, because Buckoff isn't code signed yet.
+
+See the [changelog](CHANGELOG.md) for what's new.
+
+## Build it yourself
 
 You need Windows and the [.NET 11 SDK](https://dotnet.microsoft.com/download).
 
@@ -51,8 +71,6 @@ You need Windows and the [.NET 11 SDK](https://dotnet.microsoft.com/download).
 dotnet publish
 powershell -ExecutionPolicy Bypass -File dist\setup.ps1
 ```
-
-Setup asks for admin rights once, installs to Program Files and adds a Start menu shortcut. To remove Buckoff, uninstall it like any other app.
 
 ## Development
 

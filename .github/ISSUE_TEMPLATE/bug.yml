@@ -1,0 +1,42 @@
+name: Bug report
+description: Something went wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: This page is public, so leave out anything private, such as your name in folder paths.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Say what you did, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Which app were you uninstalling?
+      description: Leave this empty if it wasn't about one app.
+  - type: input
+    id: version
+    attributes:
+      label: Buckoff version
+      placeholder: 1.2.1
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options: [Windows 11, Windows 10]
+    validations:
+      required: true
+  - type: input
+    id: antivirus
+    attributes:
+      label: Antivirus
+      description: Include any warning it showed.
+  - type: textarea
+    id: details
+    attributes:
+      label: Error details or screenshots
